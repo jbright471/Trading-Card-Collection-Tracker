@@ -308,28 +308,44 @@ def search_ygo(query):
 
 
 def fetch_ygo(name):
-    url = "https://db.ygoprodeck.com/api/v7/cardinfo.php?name=" + urllib.parse.quote(name)
+    set_match = re.search(r"\s*#\s*(\S+)\s*$", name)
+    card_name = re.sub(r"\s*#\s*\S+\s*$", "", name).strip()
+    url = "https://db.ygoprodeck.com/api/v7/cardinfo.php?name=" + urllib.parse.quote(card_name)
     cards = request_json(url).get("data", [])
     if not cards:
-        raise ValueError(f"Yu-Gi-Oh! card not found: {name}")
-    return ygo_to_card(cards[0])
+        raise ValueError(f"Yu-Gi-Oh! card not found: {card_name}")
+    set_code = set_match.group(1) if set_match else None
+    return ygo_to_card(cards[0], set_code=set_code)
 
 
-def ygo_to_card(card):
+def ygo_to_card(card, set_code=None):
     prices = card.get("card_prices") or [{}]
     images = card.get("card_images") or [{}]
     sets = card.get("card_sets") or [{}]
+    selected_set = sets[0]
+    if set_code:
+        selected_set = next(
+            (
+                card_set
+                for card_set in sets
+                if str(card_set.get("set_code") or "").casefold() == set_code.casefold()
+            ),
+            None,
+        )
+        if selected_set is None:
+            raise ValueError(f"Yu-Gi-Oh! card not found for set code {set_code}")
     name = card.get("name", "")
     return {
         "game": "YGO",
         "name": name,
-        "set": sets[0].get("set_name", "Yu-Gi-Oh!"),
-        "price": prices[0].get("tcgplayer_price"),
+        "set": selected_set.get("set_name", "Yu-Gi-Oh!"),
+        "set_code": selected_set.get("set_code", ""),
+        "price": selected_set.get("set_price") or prices[0].get("tcgplayer_price"),
         "currency": "USD",
         "source": "YGOPRODeck / TCGplayer",
         "image": images[0].get("image_url", ""),
         "uri": "https://db.ygoprodeck.com/card/?search=" + urllib.parse.quote(name),
-        "card_line": name,
+        "card_line": f"{name} # {set_code}" if set_code else name,
         "finishes": ["regular", "foil"],
     }
 

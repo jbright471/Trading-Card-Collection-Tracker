@@ -31,6 +31,7 @@ TRANSACTIONS_FILE = "transactions.json"
 NOTIFICATIONS_FILE = "notification_history.json"
 WISHLIST_SETTINGS_FILE = "wishlist_settings.json"
 REFRESH_STATUS_FILE = "refresh_status.json"
+REFRESH_LOCK_STALE_SECONDS = 20 * 60
 
 BACKUP_FILES = {
     LEGACY_COLLECTION_FILE,
@@ -613,6 +614,61 @@ class TrackerStore:
 
     def save_refresh_status(self, status):
         self._write_json(self.refresh_status_path, status)
+
+    def acquire_refresh_lock(self):
+        """Acquire the shared web/scheduled refresh lock and return its owner token."""
+        token = f"{os.getpid()}:{uuid.uuid4().hex}"
+        for _attempt in range(2):
+            try:
+                descriptor = os.open(
+                    self.refresh_lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY
+                )
+            except FileExistsError:
+                if not self._clear_stale_refresh_lock():
+                    return None
+                continue
+            try:
+                os.write(descriptor, token.encode("ascii"))
+            finally:
+                os.close(descriptor)
+            return token
+        return None
+
+    def release_refresh_lock(self, token):
+        """Release only the refresh lock owned by token."""
+        try:
+            owner = self.refresh_lock_path.read_text(encoding="ascii")
+        except OSError:
+            return False
+        if owner != token:
+            return False
+        self.refresh_lock_path.unlink(missing_ok=True)
+        return True
+
+    @contextmanager
+    def refresh_lock(self):
+        token = self.acquire_refresh_lock()
+        if token is None:
+            raise RuntimeError("A refresh is already in progress")
+        try:
+            yield token
+        finally:
+            self.release_refresh_lock(token)
+
+    def _clear_stale_refresh_lock(self):
+        try:
+            age = time.time() - self.refresh_lock_path.stat().st_mtime
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+        if age <= REFRESH_LOCK_STALE_SECONDS:
+            return False
+        try:
+            self.refresh_lock_path.unlink(missing_ok=True)
+        except OSError:
+            return False
+        return True
 
     def create_backup(self):
         buffer = io.BytesIO()

@@ -17,6 +17,7 @@ from tcg.history import (
 from tcg.notify import send_deal_alert
 from tcg.report import generate_html_report, write_excel
 from tcg.wishlist import process_wishlist
+from tcg_tracker.core import update_history
 from tcg_tracker.storage import TrackerStore
 
 
@@ -43,6 +44,47 @@ def _save_json(path, data, indent=4):
 def run():
     started_at = datetime.now(timezone.utc).isoformat(timespec='seconds')
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    store = TrackerStore(DATA_DIR, collection_file=COLLECTION_FILE)
+    with store.refresh_lock():
+        _save_scheduled_status(
+            store,
+            state="running",
+            phase="starting",
+            current=0,
+            total=0,
+            message="Preparing scheduled refresh",
+            started_at=started_at,
+        )
+        try:
+            return _run_locked(store, started_at)
+        except Exception as exc:
+            previous = store.read_refresh_status()
+            _save_scheduled_status(
+                store,
+                state="error",
+                phase="error",
+                current=previous.get("current", 0),
+                total=previous.get("total", 0),
+                message=str(exc),
+                started_at=started_at,
+                completed_at=datetime.now(timezone.utc).isoformat(timespec='seconds'),
+            )
+            raise
+
+
+def _run_locked(store, started_at):
+    collection_count = len(store.read_entries())
+    wishlist_count = store.count_wishlist_items()
+    refresh_total = collection_count + wishlist_count
+    _save_scheduled_status(
+        store,
+        state="running",
+        phase="collection",
+        current=0,
+        total=refresh_total,
+        message="Refreshing scheduled collection",
+        started_at=started_at,
+    )
     last_run_prices = _load_json(LAST_RUN_PRICES)
     last_run_data = _load_json(LAST_RUN_DATA)
 
@@ -55,19 +97,47 @@ def run():
     total_profit_loss = sum(item['profit_loss'] for item in all_data if item['profit_loss'] is not None)
 
     all_data.sort(key=lambda x: x['sort_val'], reverse=True)
+    completed_collection = min(len(all_attempted_keys), collection_count)
+    _save_scheduled_status(
+        store,
+        state="running",
+        phase="collection",
+        current=completed_collection,
+        total=refresh_total,
+        message="Scheduled collection refresh complete",
+        started_at=started_at,
+    )
 
     write_excel(all_data, total_collection_value, total_profit_loss)
-    update_history_and_graph(total_collection_value)
+    current_prices = {
+        item['card_key']: item['price_str']
+        for item in all_data if item['price_str'] != 'N/A' and not item.get('stale')
+    }
+    failed_keys = all_attempted_keys - set(current_prices)
+    history_result = update_history(
+        store.history_path,
+        total_collection_value,
+        failed_cards=len(failed_keys),
+        total_cards=len(all_attempted_keys),
+        max_failure_rate=0.0,
+    )
+    if history_result.updated:
+        update_history_and_graph(total_collection_value)
 
+    _save_scheduled_status(
+        store,
+        state="running",
+        phase="wishlist",
+        current=completed_collection,
+        total=refresh_total,
+        message="Refreshing scheduled wishlist",
+        started_at=started_at,
+    )
     deals = process_wishlist()
     send_deal_alert(deals)
 
     today = datetime.now().strftime('%Y-%m-%d')
     # Only count non-stale items as "current" prices so history reflects actual fetched data
-    current_prices = {
-        item['card_key']: item['price_str']
-        for item in all_data if item['price_str'] != 'N/A' and not item.get('stale')
-    }
     display_names = {item['card_key']: item['data']['name'] for item in all_data}
     save_card_history(today, current_prices)
     card_history = load_card_history()
@@ -96,6 +166,9 @@ def run():
             'profit_loss': item['profit_loss'],
             'sort_val': item['sort_val'],
             'is_foil': item['is_foil'],
+            'finish': item.get('finish'),
+            'condition': item.get('condition'),
+            'buy_price': item.get('buy_price'),
             'card_key': item['card_key'],
         }
         for item in all_data
@@ -105,25 +178,56 @@ def run():
     merged_run_data.update(new_run_data)
     _save_json(LAST_RUN_DATA, merged_run_data, indent=2)
 
-    store = TrackerStore(DATA_DIR, collection_file=COLLECTION_FILE)
     state = store.publish_scheduled_refresh(all_data)
     completed_at = datetime.now(timezone.utc).isoformat(timespec='seconds')
-    store.save_refresh_status({
-        'state': 'complete',
-        'phase': 'complete',
-        'current': len(all_attempted_keys),
-        'total': len(all_attempted_keys),
-        'message': 'Scheduled refresh complete',
-        'started_at': started_at,
-        'completed_at': completed_at,
-        'source': 'scheduled',
-        'result': {
+    _save_scheduled_status(
+        store,
+        state="complete",
+        phase="complete",
+        current=refresh_total,
+        total=refresh_total,
+        message="Scheduled refresh complete",
+        started_at=started_at,
+        completed_at=completed_at,
+        result={
             'total_value': state['total_value'],
             'failures': len(state['failures']),
+            'history_updated': history_result.updated,
+            'history_note': history_result.reason,
             'wishlist_updated': store.count_wishlist_items(),
             'excel_available': store.excel_path.exists(),
         },
-    })
+    )
+    return state
+
+
+def _save_scheduled_status(
+    store,
+    *,
+    state,
+    phase,
+    current,
+    total,
+    message,
+    started_at,
+    completed_at=None,
+    result=None,
+):
+    bounded_total = max(0, int(total or 0))
+    bounded_current = min(max(0, int(current or 0)), bounded_total)
+    status = {
+        "state": state,
+        "phase": phase,
+        "current": bounded_current,
+        "total": bounded_total,
+        "message": str(message or "")[:500],
+        "started_at": started_at,
+        "completed_at": completed_at,
+        "source": "scheduled",
+    }
+    if result is not None:
+        status["result"] = result
+    store.save_refresh_status(status)
 
 
 if __name__ == '__main__':

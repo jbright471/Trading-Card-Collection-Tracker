@@ -1,9 +1,9 @@
 """Collection-list parsing & per-card processing."""
-import re
 import time
 
 from tcg.config import REQUEST_DELAY
-from tcg.sources import GAME_FETCHERS, get_mtg_data
+from tcg_tracker.core import parse_collection_line
+from tcg_tracker.pricing import fetch_entry
 
 
 def dedupe_lines(lines):
@@ -29,30 +29,19 @@ def detect_game(line, default='MTG'):
 
 def parse_card_line(card):
     """Parse '2x Card Name (Foil) #042 | 3.50' → (qty, clean_card_line, is_foil, buy_price)."""
-    quantity = 1
-    bought_price = None
+    entry = _parse_scheduled_entry(card, "MTG")
+    return entry.quantity, entry.name, entry.finish != "regular", entry.buy_price
 
-    if '|' in card:
-        parts = card.split('|')
-        card = parts[0].strip()
-        try:
-            bought_price = float(parts[1].strip())
-        except ValueError:
-            pass
 
-    clean_card_line = card
-    qty_match = re.match(r'^(\d+)x\s+(.*)', card)
-    if qty_match:
-        quantity = int(qty_match.group(1))
-        clean_card_line = qty_match.group(2).strip()
-
-    # Match any (…foil…) group: (Foil), (Surge Foil), (Borderless Foil), (Foil Etched), etc.
-    is_foil = bool(re.search(r'\([^)]*\bfoil\b[^)]*\)', clean_card_line, re.IGNORECASE))
-    if is_foil:
-        clean_card_line = re.sub(r'\s*\([^)]*\bfoil\b[^)]*\)', '', clean_card_line, flags=re.IGNORECASE).strip()
-        clean_card_line = re.sub(r'\s+', ' ', clean_card_line)
-
-    return quantity, clean_card_line, is_foil, bought_price
+def _parse_scheduled_entry(card, game):
+    """Use the canonical parser while retaining legacy invalid-buy-price tolerance."""
+    try:
+        return parse_collection_line(card, game)
+    except ValueError:
+        card_text = str(card)
+        if "|" not in card_text:
+            raise
+        return parse_collection_line(card_text.split("|", 1)[0], game)
 
 
 def process_file(filename, default_game='MTG', last_run_prices=None, last_run_data=None):
@@ -76,33 +65,30 @@ def process_file(filename, default_game='MTG', last_run_prices=None, last_run_da
 
     for raw_card in cards:
         game_name, card = detect_game(raw_card, default_game)
-        fetch_func = GAME_FETCHERS.get(game_name, get_mtg_data)
-        quantity, clean_card_line, is_foil, bought_price = parse_card_line(card)
+        entry = _parse_scheduled_entry(card, game_name)
 
         card_key = f"{game_name}|{card}"
         attempted_keys.add(card_key)
 
-        data = (
-            get_mtg_data(clean_card_line, is_foil=is_foil)
-            if game_name == 'MTG'
-            else fetch_func(clean_card_line)
-        )
+        try:
+            data = fetch_entry(entry)
+        except Exception as exc:
+            data = None
+            print(f"[{game_name}] Error fetching {entry.name}: {exc}")
         if data:
             unit_price_str = data['price']
-            total_price_str = unit_price_str
-            profit_loss = None
+            total_price_str = "N/A"
+            profit_loss = data.get("profit_loss")
             trend_diff = None
             sort_val = -1.0
 
-            if unit_price_str != 'N/A':
+            if unit_price_str not in (None, "", 'N/A'):
                 try:
-                    unit_price = float(unit_price_str)
-                    total_price = unit_price * quantity
-                    total_price_str = f"{total_price:.2f}"
+                    total_price = data.get("value")
+                    if total_price is None:
+                        total_price = float(unit_price_str) * entry.quantity
+                    total_price_str = f"{float(total_price):.2f}"
                     sort_val = float(total_price_str)
-
-                    if bought_price is not None:
-                        profit_loss = total_price - (bought_price * quantity)
 
                     if card_key in last_run_prices:
                         try:
@@ -114,18 +100,20 @@ def process_file(filename, default_game='MTG', last_run_prices=None, last_run_da
 
             results.append({
                 'data': data,
-                'quantity': quantity,
+                'quantity': entry.quantity,
                 'price_str': total_price_str,
                 'profit_loss': profit_loss,
                 'sort_val': sort_val,
-                'is_foil': is_foil,
+                'is_foil': entry.finish != "regular",
+                'finish': entry.finish,
+                'condition': entry.condition,
+                'buy_price': entry.buy_price,
                 'trend_diff': trend_diff,
                 'card_key': card_key,
             })
             print(f"[{game_name}] Fetched: {data['name']} - ${total_price_str}")
         else:
-            cached = _fallback_from_cache(card_key, clean_card_line, game_name, quantity, is_foil,
-                                          last_run_prices, last_run_data)
+            cached = _fallback_from_cache(card_key, entry, last_run_prices, last_run_data)
             if cached:
                 results.append(cached)
                 source = 'cached' if 'data' in cached and cached['data']['set'] != 'Cached' else 'cached price only'
@@ -136,25 +124,36 @@ def process_file(filename, default_game='MTG', last_run_prices=None, last_run_da
     return results, attempted_keys
 
 
-def _fallback_from_cache(card_key, clean_card_line, game_name, quantity, is_foil,
-                          last_run_prices, last_run_data):
+def _fallback_from_cache(card_key, entry, last_run_prices, last_run_data):
     """Return a result dict reconstituted from previous-run cache, or None."""
     if card_key in last_run_data:
         cached = last_run_data[card_key]
-        return {**cached, 'trend_diff': None, 'stale': True}
+        return {
+            **cached,
+            'quantity': entry.quantity,
+            'is_foil': entry.finish != "regular",
+            'finish': entry.finish,
+            'condition': entry.condition,
+            'buy_price': entry.buy_price,
+            'trend_diff': None,
+            'stale': True,
+        }
     if card_key in last_run_prices:
         try:
             cached_price = float(last_run_prices[card_key])
         except ValueError:
             return None
         return {
-            'data': {'game': game_name, 'name': clean_card_line, 'set': 'Cached',
+            'data': {'game': entry.game, 'name': entry.name, 'set': 'Cached',
                      'price': last_run_prices[card_key], 'image': '', 'uri': '#'},
-            'quantity': quantity,
+            'quantity': entry.quantity,
             'price_str': last_run_prices[card_key],
             'profit_loss': None,
             'sort_val': cached_price,
-            'is_foil': is_foil,
+            'is_foil': entry.finish != "regular",
+            'finish': entry.finish,
+            'condition': entry.condition,
+            'buy_price': entry.buy_price,
             'trend_diff': None,
             'card_key': card_key,
             'stale': True,

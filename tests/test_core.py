@@ -15,6 +15,7 @@ from tcg_tracker.core import (
 from tcg_tracker.pricing import (
     fetch_entry,
     fetch_mtg,
+    fetch_ygo,
     pokemon_price,
     refresh_collection,
     refresh_wishlist,
@@ -248,6 +249,51 @@ class PricingHelperTests(unittest.TestCase):
 
         self.assertIn("/cards/named?fuzzy=", requester.call_args.args[0])
         self.assertEqual(card["card_line"], "Settle the Wreckage # 31")
+
+    def test_fetch_ygo_resolves_the_requested_set_code_exactly(self):
+        provider_card = {
+            "name": "Dark Magician",
+            "card_prices": [{"tcgplayer_price": "12.00"}],
+            "card_images": [{"image_url": "https://example.test/card.jpg"}],
+            "card_sets": [
+                {
+                    "set_name": "Starter Deck: Yugi",
+                    "set_code": "SDY-006",
+                    "set_price": "4.00",
+                },
+                {
+                    "set_name": "Legend of Blue Eyes White Dragon",
+                    "set_code": "LOB-005",
+                    "set_price": "25.00",
+                },
+            ],
+        }
+        with patch(
+            "tcg_tracker.pricing.request_json",
+            return_value={"data": [provider_card]},
+        ) as requester:
+            card = fetch_ygo("Dark Magician #LOB-005")
+
+        self.assertIn("name=Dark%20Magician", requester.call_args.args[0])
+        self.assertNotIn("%23LOB-005", requester.call_args.args[0])
+        self.assertEqual(card["set"], "Legend of Blue Eyes White Dragon")
+        self.assertEqual(card["price"], "25.00")
+        self.assertEqual(card["card_line"], "Dark Magician # LOB-005")
+
+    def test_fetch_ygo_fails_closed_when_the_set_code_is_missing(self):
+        provider_card = {
+            "name": "Dark Magician",
+            "card_prices": [{"tcgplayer_price": "12.00"}],
+            "card_sets": [{"set_name": "Starter Deck: Yugi", "set_code": "SDY-006"}],
+        }
+        with patch(
+            "tcg_tracker.pricing.request_json",
+            return_value={"data": [provider_card]},
+        ) as requester:
+            with self.assertRaisesRegex(ValueError, "set code LOB-005"):
+                fetch_ygo("Dark Magician #LOB-005")
+
+        self.assertEqual(requester.call_count, 1)
 
     def test_fetch_entry_applies_condition_multiplier(self):
         entry = parse_collection_line("Test Card [LP]", "MTG")

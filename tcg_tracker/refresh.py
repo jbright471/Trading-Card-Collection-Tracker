@@ -1,6 +1,4 @@
-import os
 import threading
-import time
 from datetime import datetime, timezone
 
 from .pricing import refresh_collection, refresh_wishlist
@@ -11,22 +9,15 @@ class RefreshManager:
         self.store = store
         self._thread = None
         self._thread_lock = threading.Lock()
+        self._lock_token = None
 
     def start(self):
         with self._thread_lock:
             current = self.store.read_refresh_status()
-            if current.get("state") in {"queued", "running"} and self._lock_is_active():
+            lock_token = self.store.acquire_refresh_lock()
+            if lock_token is None:
                 return False, current
-            if self.store.refresh_lock_path.exists() and not self._clear_stale_lock():
-                return False, current
-            try:
-                descriptor = os.open(
-                    self.store.refresh_lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY
-                )
-            except FileExistsError:
-                return False, self.store.read_refresh_status()
-            os.write(descriptor, str(os.getpid()).encode("ascii"))
-            os.close(descriptor)
+            self._lock_token = lock_token
             status = {
                 "state": "queued",
                 "phase": "starting",
@@ -35,10 +26,16 @@ class RefreshManager:
                 "message": "Preparing refresh",
                 "started_at": _now(),
                 "completed_at": None,
+                "source": "web",
             }
             self.store.save_refresh_status(status)
             self._thread = threading.Thread(target=self._run, daemon=True, name="tcg-refresh")
-            self._thread.start()
+            try:
+                self._thread.start()
+            except Exception:
+                self.store.release_refresh_lock(self._lock_token)
+                self._lock_token = None
+                raise
             return True, status
 
     def _run(self):
@@ -78,6 +75,7 @@ class RefreshManager:
                     "message": "Refresh complete",
                     "started_at": self.store.read_refresh_status().get("started_at"),
                     "completed_at": _now(),
+                    "source": "web",
                     "result": result,
                 }
             )
@@ -88,40 +86,33 @@ class RefreshManager:
                     "phase": "error",
                     "current": self.store.read_refresh_status().get("current", 0),
                     "total": self.store.read_refresh_status().get("total", 0),
-                    "message": str(exc),
+                    "message": str(exc)[:500],
                     "started_at": self.store.read_refresh_status().get("started_at"),
                     "completed_at": _now(),
+                    "source": "web",
                 }
             )
         finally:
-            self.store.refresh_lock_path.unlink(missing_ok=True)
+            if self._lock_token is not None:
+                self.store.release_refresh_lock(self._lock_token)
+                self._lock_token = None
 
     def _status(self, state, phase, current, total, message):
         previous = self.store.read_refresh_status()
+        bounded_total = max(0, int(total or 0))
+        bounded_current = min(max(0, int(current or 0)), bounded_total)
         self.store.save_refresh_status(
             {
                 "state": state,
                 "phase": phase,
-                "current": current,
-                "total": total,
-                "message": message,
+                "current": bounded_current,
+                "total": bounded_total,
+                "message": str(message or "")[:500],
                 "started_at": previous.get("started_at") or _now(),
                 "completed_at": None,
+                "source": "web",
             }
         )
-
-    def _lock_is_active(self):
-        return self.store.refresh_lock_path.exists() and not self._clear_stale_lock()
-
-    def _clear_stale_lock(self):
-        try:
-            age = time.time() - self.store.refresh_lock_path.stat().st_mtime
-        except OSError:
-            return True
-        if age <= 20 * 60:
-            return False
-        self.store.refresh_lock_path.unlink(missing_ok=True)
-        return True
 
 
 def _now():
