@@ -30,6 +30,10 @@ HTTP_BACKOFF_MAX_SECONDS = float(os.environ.get("HTTP_BACKOFF_MAX_SECONDS", "20.
 SCRYFALL_MIN_INTERVAL_SECONDS = float(os.environ.get("SCRYFALL_MIN_INTERVAL_SECONDS", "0.65"))
 _SCRYFALL_LOCK = threading.Lock()
 _LAST_SCRYFALL_REQUEST_AT = 0.0
+_MTG_PRINTING_VARIANT_RE = re.compile(
+    r"\s*\((?:borderless|showcase|extended\s+art)\)",
+    flags=re.IGNORECASE,
+)
 
 
 def search_cards(game, query):
@@ -245,10 +249,10 @@ def search_mtg(query):
 
 def fetch_mtg(name, finish="regular"):
     collector_match = re.search(r"\s*#\s*(\S+)\s*$", name)
-    fuzzy_name = re.sub(r"\s*#\s*\S+\s*$", "", name).strip()
+    lookup_name = _mtg_lookup_name(re.sub(r"\s*#\s*\S+\s*$", "", name).strip())
     if collector_match:
         collector_number = _normalize_mtg_collector_number(collector_match.group(1))
-        query = f'name:"{fuzzy_name}" cn:"{collector_number}"'
+        query = f'name:"{lookup_name}" cn:"{collector_number}"'
         matches = request_json(
             "https://api.scryfall.com/cards/search?q=" + urllib.parse.quote(query)
         ).get("data", [])
@@ -265,7 +269,7 @@ def fetch_mtg(name, finish="regular"):
             )
         return scryfall_to_card(selected_printing, finish=finish)
 
-    url = "https://api.scryfall.com/cards/named?fuzzy=" + urllib.parse.quote(fuzzy_name)
+    url = "https://api.scryfall.com/cards/named?fuzzy=" + urllib.parse.quote(lookup_name)
     return scryfall_to_card(request_json(url), finish=finish)
 
 
@@ -274,6 +278,14 @@ def _normalize_mtg_collector_number(value):
     if collector_number.isdigit():
         return collector_number.lstrip("0") or "0"
     return collector_number
+
+
+def _mtg_lookup_name(name):
+    has_variant_annotation = _MTG_PRINTING_VARIANT_RE.search(name) is not None
+    lookup_name = _MTG_PRINTING_VARIANT_RE.sub("", name)
+    if has_variant_annotation and " - " in lookup_name:
+        lookup_name = lookup_name.rsplit(" - ", 1)[1]
+    return " ".join(lookup_name.split())
 
 
 def scryfall_to_card(data, finish="regular"):

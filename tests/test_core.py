@@ -220,6 +220,43 @@ class PricingHelperTests(unittest.TestCase):
         self.assertIn("cn%3A%22372%22", requester.call_args.args[0])
         self.assertEqual(card["card_line"], "Boiling Rock Rioter # 372")
 
+    def test_fetch_mtg_omits_printing_variant_annotation_from_exact_name(self):
+        selected_printing = {
+            "name": "Beastmaster Ascension",
+            "collector_number": "39",
+            "prices": {"usd_foil": "7.50"},
+        }
+        with patch(
+            "tcg_tracker.pricing.request_json",
+            return_value={"data": [selected_printing]},
+        ) as requester:
+            fetch_mtg("Beastmaster Ascension (Borderless) #0039", finish="foil")
+
+        request_url = requester.call_args.args[0]
+        self.assertIn("name%3A%22Beastmaster%20Ascension%22", request_url)
+        self.assertNotIn("Borderless", request_url)
+
+    def test_fetch_mtg_uses_oracle_name_for_flavor_name_variant(self):
+        selected_printing = {
+            "name": "Teferi's Protection",
+            "flavor_name": "Aang's Shelter",
+            "collector_number": "7",
+            "prices": {"usd_foil": "50.00"},
+        }
+        with patch(
+            "tcg_tracker.pricing.request_json",
+            return_value={"data": [selected_printing]},
+        ) as requester:
+            card = fetch_mtg(
+                "Aang's Shelter - Teferi's Protection (Borderless) #0007",
+                finish="foil",
+            )
+
+        request_url = requester.call_args.args[0]
+        self.assertIn("name%3A%22Teferi%27s%20Protection%22", request_url)
+        self.assertNotIn("Aang%27s%20Shelter", request_url)
+        self.assertEqual(card["name"], "Aang's Shelter")
+
     def test_fetch_mtg_fails_closed_when_collector_lookup_is_empty(self):
         fuzzy_printing = {
             "name": "Settle the Wreckage",
