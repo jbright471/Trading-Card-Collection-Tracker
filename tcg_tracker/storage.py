@@ -299,6 +299,76 @@ class TrackerStore:
     def save_state(self, state):
         self._write_json(self.state_path, state)
 
+    def publish_scheduled_refresh(self, items, today=None):
+        """Publish legacy scheduled results as the dashboard's canonical snapshot."""
+        refresh_day = today or date.today()
+        entries = self.read_entries()
+        results_by_key = {item.get("card_key"): item for item in items if item.get("card_key")}
+        previous_cards = self.load_state().get("cards", [])
+        previous_by_id = {
+            card.get("card_id"): card for card in previous_cards if card.get("card_id")
+        }
+        cards = []
+        failures = []
+
+        for entry in entries:
+            card_key = f"{entry.game}|{entry.raw_line}"
+            result = results_by_key.get(card_key)
+            identity = card_identity(entry.game, entry.raw_line)
+            previous = previous_by_id.get(identity)
+            if result:
+                card = cached_item_to_card(result, entry, card_key)
+                if result.get("stale"):
+                    card["price_as_of"] = previous.get("price_as_of") if previous else None
+                else:
+                    card["price_as_of"] = refresh_day.isoformat()
+                card["stale"] = bool(result.get("stale"))
+            else:
+                card = dict(previous) if previous else entry_to_card(entry)
+                card.update(
+                    {
+                        "card_id": identity,
+                        "card_key": card_key,
+                        "source_line": entry.raw_line,
+                        "game": entry.game,
+                        "quantity": entry.quantity,
+                        "finish": entry.finish,
+                        "condition": entry.condition,
+                        "buy_price": entry.buy_price,
+                        "stale": True,
+                    }
+                )
+
+            if card.get("stale"):
+                card["last_error"] = "Scheduled refresh did not return current price data"
+                failures.append(
+                    {
+                        "card_id": identity,
+                        "game": entry.game,
+                        "name": entry.name,
+                        "error": card["last_error"],
+                    }
+                )
+            else:
+                card["last_error"] = ""
+            _revalue_card(card)
+            cards.append(card)
+
+        total_value = sum(
+            card.get("value") or 0
+            for card in cards
+            if str(card.get("currency") or "USD").upper() == "USD"
+        )
+        state = {
+            "last_updated": refresh_day.isoformat(),
+            "total_value": round(total_value, 2),
+            "cards": cards,
+            "failures": failures,
+            "source": LEGACY_RUN_DATA_FILE,
+        }
+        self.save_state(state)
+        return state
+
     def read_history(self):
         if not self.history_path.exists():
             return []
@@ -890,6 +960,8 @@ def cached_item_to_card(cached, entry=None, card_key=""):
     data = cached.get("data") or {}
     quantity = cached.get("quantity") or (entry.quantity if entry else 1)
     value = _float_or_none(cached.get("sort_val"))
+    if value is not None and value < 0:
+        value = None
     if value is None:
         value = _float_or_none(cached.get("price_str"))
     game = data.get("game") or (entry.game if entry else _game_from_key(card_key))

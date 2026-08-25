@@ -244,7 +244,20 @@ def search_mtg(query):
 
 
 def fetch_mtg(name, finish="regular"):
+    collector_match = re.search(r"\s*#\s*(\S+)\s*$", name)
     fuzzy_name = re.sub(r"\s*#\s*\S+\s*$", "", name).strip()
+    if collector_match:
+        collector_number = collector_match.group(1)
+        query = f'name:"{fuzzy_name}" cn:"{collector_number}"'
+        try:
+            matches = request_json(
+                "https://api.scryfall.com/cards/search?q=" + urllib.parse.quote(query)
+            ).get("data", [])
+            if matches:
+                return scryfall_to_card(matches[0], finish=finish)
+        except Exception:
+            pass
+
     url = "https://api.scryfall.com/cards/named?fuzzy=" + urllib.parse.quote(fuzzy_name)
     return scryfall_to_card(request_json(url), finish=finish)
 

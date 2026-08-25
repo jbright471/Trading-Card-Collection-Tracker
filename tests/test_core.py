@@ -14,6 +14,7 @@ from tcg_tracker.core import (
 )
 from tcg_tracker.pricing import (
     fetch_entry,
+    fetch_mtg,
     pokemon_price,
     refresh_collection,
     refresh_wishlist,
@@ -186,6 +187,22 @@ class PricingHelperTests(unittest.TestCase):
 
         self.assertEqual(card["price"], "6.00")
         self.assertEqual(card["price_finish"], "etched")
+
+    def test_fetch_mtg_prefers_collector_number_lookup(self):
+        selected_printing = {
+            "name": "Settle the Wreckage",
+            "collector_number": "2372",
+            "prices": {"usd_foil": "9.50"},
+        }
+        with patch(
+            "tcg_tracker.pricing.request_json",
+            return_value={"data": [selected_printing]},
+        ) as requester:
+            card = fetch_mtg("Settle the Wreckage # 2372", finish="foil")
+
+        self.assertIn("cn%3A%222372%22", requester.call_args.args[0])
+        self.assertEqual(card["card_line"], "Settle the Wreckage # 2372")
+        self.assertEqual(card["price"], "9.50")
 
     def test_fetch_entry_applies_condition_multiplier(self):
         entry = parse_collection_line("Test Card [LP]", "MTG")

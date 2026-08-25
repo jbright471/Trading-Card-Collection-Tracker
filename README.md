@@ -138,6 +138,7 @@ Important settings:
 | --- | --- | --- |
 | `TCG_TRACKER_DATA_DIR` | `.` | Location for collection and generated data. |
 | `DISCORD_WEBHOOK_URL` | empty | Enables optional Discord alerts. |
+| `ALERT_THRESHOLD_PERCENT` | `10.0` | Minimum percentage change that triggers a collection alert. |
 | `REQUEST_DELAY` | `0.75` | Delay between card lookups. |
 | `SCRYFALL_MIN_INTERVAL_SECONDS` | `0.65` | Minimum spacing between Scryfall requests. |
 | `HTTP_MAX_RETRIES` | `4` | Retries for rate-limited requests. |

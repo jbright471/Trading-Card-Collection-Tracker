@@ -1,7 +1,7 @@
 """Top-level orchestration — load caches, fetch, render, save."""
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timezone
 
 from tcg.cards import process_file
 from tcg.config import COLLECTION_FILE, DATA_DIR, LAST_RUN_DATA, LAST_RUN_PRICES
@@ -17,6 +17,7 @@ from tcg.history import (
 from tcg.notify import send_deal_alert
 from tcg.report import generate_html_report, write_excel
 from tcg.wishlist import process_wishlist
+from tcg_tracker.storage import TrackerStore
 
 
 def _load_json(path):
@@ -40,6 +41,7 @@ def _save_json(path, data, indent=4):
 
 
 def run():
+    started_at = datetime.now(timezone.utc).isoformat(timespec='seconds')
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     last_run_prices = _load_json(LAST_RUN_PRICES)
     last_run_data = _load_json(LAST_RUN_DATA)
@@ -102,6 +104,26 @@ def run():
     merged_run_data = {k: v for k, v in last_run_data.items() if k in all_attempted_keys}
     merged_run_data.update(new_run_data)
     _save_json(LAST_RUN_DATA, merged_run_data, indent=2)
+
+    store = TrackerStore(DATA_DIR, collection_file=COLLECTION_FILE)
+    state = store.publish_scheduled_refresh(all_data)
+    completed_at = datetime.now(timezone.utc).isoformat(timespec='seconds')
+    store.save_refresh_status({
+        'state': 'complete',
+        'phase': 'complete',
+        'current': len(all_attempted_keys),
+        'total': len(all_attempted_keys),
+        'message': 'Scheduled refresh complete',
+        'started_at': started_at,
+        'completed_at': completed_at,
+        'source': 'scheduled',
+        'result': {
+            'total_value': state['total_value'],
+            'failures': len(state['failures']),
+            'wishlist_updated': store.count_wishlist_items(),
+            'excel_available': store.excel_path.exists(),
+        },
+    })
 
 
 if __name__ == '__main__':

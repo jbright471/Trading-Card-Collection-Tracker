@@ -219,6 +219,24 @@ class AppRouteTests(unittest.TestCase):
         self.assertIn("Preview Import", body)
         self.assertIn("Download Backup", body)
 
+    def test_data_page_renders_product_purchase_without_realized_profit(self):
+        self.client.post(
+            "/api/transactions",
+            json={
+                "type": "purchase",
+                "name": "Collector Booster Box",
+                "quantity": 1,
+                "total_amount": 455.88,
+            },
+        )
+
+        response = self.client.get("/data")
+
+        self.assertEqual(response.status_code, 200)
+        body = response.get_data(as_text=True)
+        self.assertIn("Collector Booster Box", body)
+        self.assertIn("$455.88", body)
+
     def test_card_detail_update_and_delete_routes(self):
         added = self.client.post(
             "/api/add-card", json={"game": "MTG", "card_line": "Lightning Bolt #150"}

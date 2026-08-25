@@ -30,7 +30,7 @@
           <thead><tr><th>Date</th><th>Type</th><th>Card</th><th>Qty</th><th>Net</th><th>Realized P/L</th></tr></thead>
           <tbody>
             {% for item in transactions %}
-            <tr><td>{{ item.created_at[:10] }}</td><td><span class="type-pill type-{{ item.type }}">{{ item.type|title }}</span></td><td><strong>{{ item.name or "Manual entry" }}</strong>{% if item.notes %}<small>{{ item.notes }}</small>{% endif %}</td><td>{{ item.quantity or 1 }}</td><td>{{ (item.net_amount if item.net_amount is defined else item.total_amount)|money }}</td><td class="{{ 'positive' if (item.realized_profit or 0) >= 0 else 'negative' }}">{{ item.realized_profit|money }}</td></tr>
+            <tr><td>{{ item.created_at[:10] }}</td><td><span class="type-pill type-{{ item.type }}">{{ item.type|title }}</span></td><td><strong>{{ item.name or "Manual entry" }}</strong>{% if item.notes %}<small>{{ item.notes }}</small>{% endif %}</td><td>{{ item.quantity or 1 }}</td><td>{{ (item.net_amount if item.net_amount is defined else item.total_amount)|money }}</td><td class="{{ 'positive' if item.get('realized_profit', 0) >= 0 else 'negative' }}">{{ item.get('realized_profit', 0)|money }}</td></tr>
             {% endfor %}
           </tbody>
         </table>
