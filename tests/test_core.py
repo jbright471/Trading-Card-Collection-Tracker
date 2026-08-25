@@ -205,6 +205,21 @@ class PricingHelperTests(unittest.TestCase):
         self.assertEqual(card["card_line"], "Settle the Wreckage # 2372")
         self.assertEqual(card["price"], "9.50")
 
+    def test_fetch_mtg_normalizes_zero_padded_numeric_collector_number(self):
+        selected_printing = {
+            "name": "Boiling Rock Rioter",
+            "collector_number": "372",
+            "prices": {"usd": "0.20"},
+        }
+        with patch(
+            "tcg_tracker.pricing.request_json",
+            return_value={"data": [selected_printing]},
+        ) as requester:
+            card = fetch_mtg("Boiling Rock Rioter #0372")
+
+        self.assertIn("cn%3A%22372%22", requester.call_args.args[0])
+        self.assertEqual(card["card_line"], "Boiling Rock Rioter # 372")
+
     def test_fetch_mtg_fails_closed_when_collector_lookup_is_empty(self):
         fuzzy_printing = {
             "name": "Settle the Wreckage",

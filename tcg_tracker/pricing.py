@@ -247,7 +247,7 @@ def fetch_mtg(name, finish="regular"):
     collector_match = re.search(r"\s*#\s*(\S+)\s*$", name)
     fuzzy_name = re.sub(r"\s*#\s*\S+\s*$", "", name).strip()
     if collector_match:
-        collector_number = collector_match.group(1)
+        collector_number = _normalize_mtg_collector_number(collector_match.group(1))
         query = f'name:"{fuzzy_name}" cn:"{collector_number}"'
         matches = request_json(
             "https://api.scryfall.com/cards/search?q=" + urllib.parse.quote(query)
@@ -255,7 +255,9 @@ def fetch_mtg(name, finish="regular"):
         if not matches:
             raise ValueError(f"MTG card not found for collector number {collector_number}")
         selected_printing = matches[0]
-        returned_collector_number = str(selected_printing.get("collector_number") or "")
+        returned_collector_number = _normalize_mtg_collector_number(
+            selected_printing.get("collector_number")
+        )
         if returned_collector_number != collector_number:
             raise ValueError(
                 "MTG collector number mismatch: "
@@ -265,6 +267,13 @@ def fetch_mtg(name, finish="regular"):
 
     url = "https://api.scryfall.com/cards/named?fuzzy=" + urllib.parse.quote(fuzzy_name)
     return scryfall_to_card(request_json(url), finish=finish)
+
+
+def _normalize_mtg_collector_number(value):
+    collector_number = str(value or "")
+    if collector_number.isdigit():
+        return collector_number.lstrip("0") or "0"
+    return collector_number
 
 
 def scryfall_to_card(data, finish="regular"):
