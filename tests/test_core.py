@@ -204,6 +204,51 @@ class PricingHelperTests(unittest.TestCase):
         self.assertEqual(card["card_line"], "Settle the Wreckage # 2372")
         self.assertEqual(card["price"], "9.50")
 
+    def test_fetch_mtg_fails_closed_when_collector_lookup_is_empty(self):
+        fuzzy_printing = {
+            "name": "Settle the Wreckage",
+            "collector_number": "31",
+            "prices": {"usd": "1.00"},
+        }
+        with patch(
+            "tcg_tracker.pricing.request_json",
+            side_effect=[{"data": []}, fuzzy_printing],
+        ) as requester:
+            with self.assertRaisesRegex(ValueError, "collector number 2372"):
+                fetch_mtg("Settle the Wreckage # 2372")
+
+        self.assertEqual(requester.call_count, 1)
+
+    def test_fetch_mtg_fails_closed_when_collector_result_mismatches(self):
+        mismatched_printing = {
+            "name": "Settle the Wreckage",
+            "collector_number": "31",
+            "prices": {"usd": "1.00"},
+        }
+        with patch(
+            "tcg_tracker.pricing.request_json",
+            return_value={"data": [mismatched_printing]},
+        ) as requester:
+            with self.assertRaisesRegex(ValueError, "collector number mismatch"):
+                fetch_mtg("Settle the Wreckage # 2372")
+
+        self.assertEqual(requester.call_count, 1)
+
+    def test_fetch_mtg_name_only_request_preserves_fuzzy_lookup(self):
+        fuzzy_printing = {
+            "name": "Settle the Wreckage",
+            "collector_number": "31",
+            "prices": {"usd": "1.00"},
+        }
+        with patch(
+            "tcg_tracker.pricing.request_json",
+            return_value=fuzzy_printing,
+        ) as requester:
+            card = fetch_mtg("Settle the Wreckage")
+
+        self.assertIn("/cards/named?fuzzy=", requester.call_args.args[0])
+        self.assertEqual(card["card_line"], "Settle the Wreckage # 31")
+
     def test_fetch_entry_applies_condition_multiplier(self):
         entry = parse_collection_line("Test Card [LP]", "MTG")
         provider_card = {
@@ -238,6 +283,35 @@ class PricingHelperTests(unittest.TestCase):
             self.assertEqual(state["total_value"], 10.0)
             self.assertTrue(state["cards"][0]["stale"])
             self.assertFalse(state["history_updated"])
+
+    def test_collector_lookup_error_retains_last_known_value_as_stale(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = TrackerStore(tmp)
+            store.card_file("MTG").write_text(
+                "Settle the Wreckage # 2372\n", encoding="utf-8"
+            )
+            card = store.load_state()["cards"][0]
+            card.update({"price": 10.0, "unit_value": 10.0, "value": 10.0, "stale": False})
+            store.save_state({"last_updated": "2026-07-28", "cards": [card], "failures": []})
+            fuzzy_printing = {
+                "name": "Settle the Wreckage",
+                "collector_number": "31",
+                "prices": {"usd": "1.00"},
+            }
+
+            with (
+                patch(
+                    "tcg_tracker.pricing.request_json",
+                    side_effect=[RuntimeError("exact lookup unavailable"), fuzzy_printing],
+                ) as requester,
+                patch("tcg_tracker.pricing.REQUEST_DELAY_SECONDS", 0),
+            ):
+                state = refresh_collection(store, today=date(2026, 7, 29))
+
+            self.assertEqual(requester.call_count, 1)
+            self.assertEqual(state["total_value"], 10.0)
+            self.assertTrue(state["cards"][0]["stale"])
+            self.assertIn("exact lookup unavailable", state["failures"][0]["error"])
 
     def test_request_json_sends_json_accept_header(self):
         response = MagicMock()

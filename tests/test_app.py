@@ -236,6 +236,45 @@ class AppRouteTests(unittest.TestCase):
         body = response.get_data(as_text=True)
         self.assertIn("Collector Booster Box", body)
         self.assertIn("$455.88", body)
+        self.assertIn('<td class="positive">$0.00</td>', body)
+
+    def test_data_page_renders_transaction_with_null_realized_profit(self):
+        self.client.post(
+            "/api/transactions",
+            json={
+                "type": "purchase",
+                "name": "Null Profit Purchase",
+                "quantity": 1,
+                "total_amount": 25.00,
+                "realized_profit": None,
+            },
+        )
+
+        response = self.client.get("/data")
+
+        self.assertEqual(response.status_code, 200)
+        body = response.get_data(as_text=True)
+        self.assertIn("Null Profit Purchase", body)
+        self.assertIn('<td class="positive">$0.00</td>', body)
+
+    def test_data_page_preserves_negative_realized_profit_display(self):
+        self.client.post(
+            "/api/transactions",
+            json={
+                "type": "sale",
+                "name": "Loss Sale",
+                "quantity": 1,
+                "net_amount": 7.50,
+                "realized_profit": -2.50,
+            },
+        )
+
+        response = self.client.get("/data")
+
+        self.assertEqual(response.status_code, 200)
+        body = response.get_data(as_text=True)
+        self.assertIn("Loss Sale", body)
+        self.assertIn('<td class="negative">$-2.50</td>', body)
 
     def test_card_detail_update_and_delete_routes(self):
         added = self.client.post(
