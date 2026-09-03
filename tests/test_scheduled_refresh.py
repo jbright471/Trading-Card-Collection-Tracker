@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app import dashboard_context
-from tcg import cards, main
+from tcg import cards, main, wishlist
 from tcg_tracker.storage import TrackerStore, entry_to_card
 
 
@@ -333,6 +333,72 @@ class ComposeConfigurationTests(unittest.TestCase):
         for name, default in expected.items():
             self.assertIn(f"{name}=", env_example)
             self.assertIn(f"{name}: ${{{name}:-{default}}}", compose)
+
+
+class ScheduledWishlistTests(unittest.TestCase):
+    def test_process_wishlist_fetches_via_unified_engine_and_detects_deals(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as directory:
+            data_dir = Path(directory)
+            wishlist_file = data_dir / "wishlist.txt"
+            wishlist_file.write_text(
+                "Lightning Bolt #150 | < 2.00\n"
+                "[YGO] Dark Magician | <= 10.00\n"
+                "[PKM] Pikachu #base1-58 | < 15.00\n"
+                "Broken Card | < 1.00\n",
+                encoding="utf-8",
+            )
+            cache_file = data_dir / "wishlist_cache.json"
+            alerted_file = data_dir / "wishlist_alerted.json"
+
+            def mock_fetch(entry, today=None):
+                if entry.name == "Broken Card":
+                    raise ValueError("Simulated network timeout")
+                prices = {
+                    "Lightning Bolt #150": 1.50,
+                    "Dark Magician": 12.00,
+                    "Pikachu #base1-58": 14.50,
+                }
+                price = prices.get(entry.name, 10.0)
+                return {
+                    "game": entry.game,
+                    "name": entry.name,
+                    "set": "Sample Set",
+                    "price": price,
+                    "unit_value": price,
+                    "image": "https://example.com/img.png",
+                    "uri": "https://example.com/card",
+                }
+
+            with (
+                patch.object(wishlist, "WISHLIST_FILE", str(wishlist_file)),
+                patch.object(wishlist, "WISHLIST_CACHE_FILE", str(cache_file)),
+                patch.object(wishlist, "WISHLIST_ALERTED_FILE", str(alerted_file)),
+                patch.object(wishlist, "fetch_entry", side_effect=mock_fetch),
+                patch.object(wishlist.time, "sleep"),
+            ):
+                items = wishlist.process_wishlist()
+
+            self.assertEqual(len(items), 3)
+            self.assertTrue(items[0]["is_deal"])
+            self.assertEqual(items[0]["savings"], 0.50)
+            self.assertTrue(items[0]["needs_alert"])
+            self.assertEqual(items[0]["data"]["game"], "MTG")
+
+            self.assertFalse(items[1]["is_deal"])
+            self.assertEqual(items[1]["data"]["game"], "YGO")
+
+            self.assertTrue(items[2]["is_deal"])
+            self.assertEqual(items[2]["savings"], 0.50)
+            self.assertTrue(items[2]["needs_alert"])
+            self.assertEqual(items[2]["data"]["game"], "PKM")
+
+            self.assertTrue(cache_file.exists())
+            cache = json.loads(cache_file.read_text(encoding="utf-8"))
+            self.assertEqual(len(cache["items"]), 4)
+            broken = next(item for item in cache["items"] if item["name"] == "Broken Card")
+            self.assertIsNone(broken["current_price"])
 
 
 if __name__ == "__main__":

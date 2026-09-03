@@ -11,7 +11,8 @@ from tcg.config import (
     WISHLIST_COOLDOWN_DAYS,
     WISHLIST_FILE,
 )
-from tcg.sources import get_mtg_data, get_pokemon_data, get_yugioh_data
+from tcg_tracker.core import parse_collection_line
+from tcg_tracker.pricing import fetch_entry, price_to_float
 
 
 def parse_wishlist_entry(line):
@@ -110,13 +111,18 @@ def process_wishlist():
 
     print(f"Checking {len(entries)} wishlist card(s)...")
     today = datetime.now().strftime('%Y-%m-%d')
-    fetchers = {'MTG': get_mtg_data, 'YGO': get_yugioh_data, 'PKM': get_pokemon_data}
     wishlist_items = []
     cache_items = []
     new_alerted = dict(alerted)
 
     for entry in entries:
-        data = fetchers[entry['game']](entry['card_line'])
+        try:
+            card_entry = parse_collection_line(entry['card_line'], entry['game'])
+            data = fetch_entry(card_entry)
+        except Exception as exc:
+            print(f"[{entry['game']}] Error fetching {entry['card_line']}: {exc}")
+            data = None
+
         if not data:
             print(f"[Wishlist] Skipped (No data): {entry['card_line']}")
             cache_items.append({
@@ -135,12 +141,9 @@ def process_wishlist():
             time.sleep(REQUEST_DELAY)
             continue
 
-        current = 'N/A'
-        if data['price'] != 'N/A':
-            try:
-                current = float(data['price'])
-            except ValueError:
-                pass
+        raw_price = data.get('unit_value') if data.get('unit_value') is not None else data.get('price')
+        current_float = price_to_float(raw_price)
+        current = current_float if current_float is not None else 'N/A'
 
         target, op = entry['target_price'], entry['operator']
         deal = False
