@@ -105,6 +105,39 @@ def compute_movers(card_history, cards, top_n=4):
     return {"from": previous, "to": current, "gainers": gainers, "losers": losers}
 
 
+def card_trends(card_history, cards, points=30):
+    """Recent unit-price series per card, plus the change since its previous point."""
+    dates = sorted(card_history)[-points:]
+    trends = {}
+    for card in cards:
+        card_id = card.get("card_id")
+        if not card_id:
+            continue
+        aliases = _card_aliases(card)
+        series = []
+        for day in dates:
+            values = card_history.get(day, {})
+            for alias in aliases:
+                if alias not in values:
+                    continue
+                try:
+                    price = float(values[alias])
+                except (TypeError, ValueError):
+                    break
+                if price > 0:
+                    series.append(round(price, 2))
+                break
+        if len(series) < 2:
+            continue
+        delta = round(series[-1] - series[-2], 2)
+        trends[card_id] = {
+            "series": series,
+            "delta": delta,
+            "pct": round((delta / series[-2]) * 100, 1),
+        }
+    return trends
+
+
 def transaction_summary(transactions):
     sales = [item for item in transactions if item.get("type") == "sale"]
     purchases = [item for item in transactions if item.get("type") == "purchase"]

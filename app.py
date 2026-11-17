@@ -19,6 +19,7 @@ from flask import (
 
 from tcg.notify import send_test_alert
 from tcg_tracker.analytics import (
+    card_trends,
     compute_movers,
     data_health,
     portfolio_breakdowns,
@@ -388,6 +389,13 @@ def dashboard_context(store):
     status = store.data_status()
     wishlist = store.read_wishlist(limit=0)
     transactions = store.list_transactions()
+    card_history = store.read_card_history()
+    portfolio = portfolio_breakdowns(cards)
+    return_pct = (
+        round((profit_loss / portfolio["total_cost"]) * 100, 1)
+        if portfolio["total_cost"]
+        else None
+    )
     return {
         "cards": cards,
         "history": history,
@@ -398,8 +406,10 @@ def dashboard_context(store):
         "priced_cards": sum(1 for card in cards if card.get("value") is not None),
         "wishlist": wishlist,
         "snapshot": dashboard_snapshot(cards, history, wishlist, status),
-        "movers": compute_movers(store.read_card_history(), cards),
-        "portfolio": portfolio_breakdowns(cards),
+        "movers": compute_movers(card_history, cards),
+        "trends": card_trends(card_history, cards),
+        "portfolio": portfolio,
+        "return_pct": return_pct,
         "transaction_summary": transaction_summary(transactions),
         "notifications": store.list_notifications(limit=5),
         "excel_available": store.excel_path.exists(),

@@ -1,7 +1,7 @@
 import tempfile
 import unittest
 
-from tcg_tracker.analytics import data_health, portfolio_breakdowns
+from tcg_tracker.analytics import card_trends, data_health, portfolio_breakdowns
 from tcg_tracker.importer import parse_collection_csv
 from tcg_tracker.storage import TrackerStore
 
@@ -107,3 +107,33 @@ class AnalyticsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CardTrendTests(unittest.TestCase):
+    def test_card_trends_follow_aliases_and_report_latest_change(self):
+        cards = [
+            {"card_id": "abc", "card_key": "MTG|Sol Ring", "game": "MTG", "source_line": "Sol Ring"},
+            {"card_id": "new", "card_key": "MTG|Counterspell", "game": "MTG"},
+        ]
+        history = {
+            "2026-06-01": {"MTG|Sol Ring": 2.0},
+            "2026-06-02": {"abc": 2.5, "new": 1.0},
+            "2026-06-03": {"abc": 2.0, "other": "bad"},
+        }
+
+        trends = card_trends(history, cards)
+
+        self.assertEqual(trends["abc"]["series"], [2.0, 2.5, 2.0])
+        self.assertEqual(trends["abc"]["delta"], -0.5)
+        self.assertEqual(trends["abc"]["pct"], -20.0)
+        self.assertNotIn("new", trends)
+
+    def test_card_trends_limit_points_and_skip_bad_prices(self):
+        cards = [{"card_id": "abc"}]
+        history = {f"2026-06-{day:02d}": {"abc": day} for day in range(1, 11)}
+        history["2026-06-11"] = {"abc": "n/a"}
+        history["2026-06-12"] = {"abc": 0}
+
+        trends = card_trends(history, cards, points=5)
+
+        self.assertEqual(trends["abc"]["series"], [8.0, 9.0, 10.0])

@@ -7,6 +7,7 @@ A self-hosted collection and price tracker for Magic: The Gathering, Yu-Gi-Oh!, 
 - Track MTG, Yu-Gi-Oh!, and Pokemon cards in one collection.
 - View collection value, profit/loss, data freshness, and price history.
 - Browse a responsive card gallery with card art, set, finish, condition, quantity, and value.
+- Switch the collection between a detailed list (with per-card sparklines and latest price change) and an art-first binder view with pointer tilt and a foil sheen.
 - Search supported card databases and add cards from the web interface.
 - Open any card for a larger image, per-card history, source details, editing, sales, or archival.
 - Watch and manage wishlist targets with current prices, progress, alert controls, and deal indicators.

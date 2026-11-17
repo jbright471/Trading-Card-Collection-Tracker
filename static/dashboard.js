@@ -9,6 +9,8 @@ window.addEventListener("DOMContentLoaded", () => {
   setupWishlist();
   setupRefresh();
   setupDialogClosers();
+  drawSparklines();
+  setupCardTilt();
   const linkedCard = new URLSearchParams(window.location.search).get("card");
   if (linkedCard) openCard(linkedCard);
 });
@@ -24,6 +26,7 @@ function setupChart() {
     data: chartData(activeRows, chartTheme(), "Collection Value"),
     options: chartOptions(chartTheme(), true),
   });
+  renderRangeChange(activeRows);
   document.querySelectorAll("[data-days]").forEach(button => {
     button.addEventListener("click", () => {
       document.querySelectorAll("[data-days]").forEach(item => item.classList.remove("active"));
@@ -31,6 +34,7 @@ function setupChart() {
       activeRows = filterRows(allRows, Number(button.dataset.days || 0));
       portfolioChart.data = chartData(activeRows, chartTheme(), "Collection Value");
       portfolioChart.update();
+      renderRangeChange(activeRows);
     });
   });
   window.addEventListener("themechange", () => {
@@ -42,6 +46,73 @@ function setupChart() {
       cardHistoryChart.data.datasets[0].borderColor = theme.line;
       cardHistoryChart.options = chartOptions(theme, true);
       cardHistoryChart.update();
+    }
+  });
+}
+
+function renderRangeChange(rows) {
+  const node = document.getElementById("rangeChange");
+  if (!node) return;
+  const first = rows[0]?.value;
+  const last = rows[rows.length - 1]?.value;
+  if (rows.length < 2 || !first || last == null) {
+    node.hidden = true;
+    return;
+  }
+  const delta = last - first;
+  const pct = (delta / first) * 100;
+  const sign = delta >= 0 ? "+" : "-";
+  node.hidden = false;
+  node.className = `range-change ${delta >= 0 ? "positive" : "negative"}`;
+  node.textContent = `${delta >= 0 ? "▲" : "▼"} ${sign}${window.tcgMoney(Math.abs(delta))} (${sign}${Math.abs(pct).toFixed(1)}%) since ${rows[0].date}`;
+}
+
+function axisMoney(value) {
+  const number = Number(value);
+  return Math.abs(number) >= 100 ? `$${Math.round(number).toLocaleString("en-US")}` : `$${number.toFixed(2)}`;
+}
+
+function drawSparklines() {
+  document.querySelectorAll(".sparkline[data-series]").forEach(node => {
+    let series = [];
+    try { series = JSON.parse(node.dataset.series || "[]"); } catch (_) { return; }
+    if (series.length < 2) return;
+    const width = 120;
+    const height = 30;
+    const min = Math.min(...series);
+    const span = (Math.max(...series) - min) || 1;
+    const points = series.map((value, index) => {
+      const x = (index / (series.length - 1)) * width;
+      const y = height - 3 - ((value - min) / span) * (height - 6);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    });
+    const direction = series[series.length - 1] >= series[0] ? "up" : "down";
+    node.dataset.direction = direction;
+    node.innerHTML = `<svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true"><polygon points="0,${height} ${points.join(" ")} ${width},${height}"></polygon><polyline points="${points.join(" ")}"></polyline></svg>`;
+  });
+}
+
+// Pointer-driven tilt and glare for card art. Foil and etched cards also get a rainbow sheen.
+function setupCardTilt() {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  document.addEventListener("pointermove", event => {
+    if (event.pointerType === "touch") return;
+    const art = event.target.closest?.(".card-list[data-view='binder'] .card-image-link, .drawer-card-art");
+    if (!art) return;
+    const box = art.getBoundingClientRect();
+    const x = (event.clientX - box.left) / box.width;
+    const y = (event.clientY - box.top) / box.height;
+    art.style.setProperty("--tilt-x", `${((0.5 - y) * 16).toFixed(2)}deg`);
+    art.style.setProperty("--tilt-y", `${((x - 0.5) * 16).toFixed(2)}deg`);
+    art.style.setProperty("--glare-x", `${(x * 100).toFixed(1)}%`);
+    art.style.setProperty("--glare-y", `${(y * 100).toFixed(1)}%`);
+    art.classList.add("tilting");
+    if (!art.dataset.tiltBound) {
+      art.dataset.tiltBound = "1";
+      art.addEventListener("pointerleave", () => {
+        art.classList.remove("tilting");
+        ["--tilt-x", "--tilt-y"].forEach(name => art.style.removeProperty(name));
+      });
     }
   });
 }
@@ -73,7 +144,7 @@ function chartOptions(theme, currencyTicks) {
     },
     scales: {
       x: { grid: { color: theme.grid }, ticks: { color: theme.tick, maxTicksLimit: 6 } },
-      y: { beginAtZero: false, grid: { color: theme.grid }, ticks: { color: theme.tick, callback: value => currencyTicks ? `$${Number(value).toFixed(2)}` : value } },
+      y: { beginAtZero: false, grid: { color: theme.grid }, ticks: { color: theme.tick, callback: value => currencyTicks ? axisMoney(value) : value } },
     },
   };
 }
@@ -107,6 +178,7 @@ function setupCollectionTools() {
   const sort = document.getElementById("sortCards");
   const list = document.getElementById("cardList");
   if (!list) return;
+  const summary = document.getElementById("collectionSummary");
   const cards = Array.from(list.querySelectorAll(".card-row"));
   const apply = () => {
     const term = (search?.value || "").trim().toLowerCase();
@@ -115,12 +187,52 @@ function setupCollectionTools() {
     cards.forEach(card => {
       card.hidden = !((!term || card.dataset.name.includes(term)) && (gameValue === "all" || card.dataset.game === gameValue));
     });
-    cards.filter(card => !card.hidden).sort((a, b) => compareCards(a, b, sortValue)).forEach(card => list.appendChild(card));
+    const visible = cards.filter(card => !card.hidden);
+    visible.sort((a, b) => compareCards(a, b, sortValue)).forEach(card => list.appendChild(card));
+    if (summary) {
+      const usdValue = visible.filter(card => card.dataset.currency === "USD").reduce((sum, card) => sum + Number(card.dataset.value || 0), 0);
+      const count = visible.length === cards.length ? `${cards.length} rows` : `${visible.length} of ${cards.length} rows`;
+      summary.textContent = visible.length ? `${count} · ${window.tcgMoney(usdValue)}` : "No cards match these filters";
+    }
+    savePreference("tcg-sort", sortValue);
   };
+  const savedSort = readPreference("tcg-sort");
+  if (sort && savedSort && Array.from(sort.options).some(option => option.value === savedSort)) sort.value = savedSort;
   [search, game, sort].forEach(control => control?.addEventListener("input", apply));
+  apply();
+
+  const viewButtons = Array.from(document.querySelectorAll("[data-view]")).filter(button => button.tagName === "BUTTON");
+  const setView = view => {
+    list.dataset.view = view;
+    viewButtons.forEach(button => {
+      const active = button.dataset.view === view;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-pressed", String(active));
+    });
+    savePreference("tcg-view", view);
+  };
+  viewButtons.forEach(button => button.addEventListener("click", () => setView(button.dataset.view)));
+  setView(readPreference("tcg-view") === "binder" ? "binder" : "list");
+
+  document.addEventListener("keydown", event => {
+    if (event.key !== "/" || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (document.querySelector("dialog[open]") || event.target.closest("input, select, textarea, [contenteditable]")) return;
+    event.preventDefault();
+    search?.focus();
+    search?.scrollIntoView({ block: "center" });
+  });
+}
+
+function readPreference(key) {
+  try { return localStorage.getItem(key); } catch (_) { return null; }
+}
+
+function savePreference(key, value) {
+  try { localStorage.setItem(key, value); } catch (_) { /* Preferences are optional. */ }
 }
 
 function compareCards(a, b, sortValue) {
+  if (sortValue === "change") return Math.abs(Number(b.dataset.change || 0)) - Math.abs(Number(a.dataset.change || 0));
   if (sortValue === "name") return a.dataset.name.localeCompare(b.dataset.name);
   if (sortValue === "game") return a.dataset.game.localeCompare(b.dataset.game);
   if (sortValue === "unpriced") return a.dataset.priced.localeCompare(b.dataset.priced);
@@ -152,7 +264,7 @@ function renderCardDetail(card) {
   const source = window.tcgEscape(card.source || "Price source unavailable");
   content.innerHTML = `
     <section class="drawer-hero">
-      <div class="drawer-card-art">${card.image ? `<img src="${window.tcgEscapeAttr(card.image)}" alt="${window.tcgEscapeAttr(card.name)}">` : `<span>${window.tcgEscape(card.game)}</span>`}</div>
+      <div class="drawer-card-art" data-finish="${window.tcgEscapeAttr(card.finish || "regular")}">${card.image ? `<img src="${window.tcgEscapeAttr(card.image)}" alt="${window.tcgEscapeAttr(card.name)}">` : `<span>${window.tcgEscape(card.game)}</span>`}</div>
       <div class="drawer-card-heading">
         <div class="watch-title-line"><span class="badge badge-${window.tcgEscape(card.game)}">${window.tcgEscape(card.game)}</span>${card.stale ? '<span class="muted-pill">Last-known price</span>' : ''}</div>
         <h2 id="cardDialogTitle">${window.tcgEscape(card.name)}</h2>

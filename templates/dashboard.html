@@ -33,6 +33,12 @@
     <div class="hero-main">
       <p class="eyebrow">Total collection value</p>
       <h1>{{ total_value|money }}</h1>
+      {% if return_pct is not none %}
+      <p class="hero-return {{ 'positive' if profit_loss >= 0 else 'negative' }}">
+        <span aria-hidden="true">{{ '▲' if profit_loss >= 0 else '▼' }}</span>
+        {{ "%+.1f"|format(return_pct) }}% on {{ portfolio.total_cost|money }} cost basis
+      </p>
+      {% endif %}
       <p class="muted">{{ priced_cards }} of {{ cards|length }} tracked rows have a valuation.</p>
       {% for currency, value in portfolio.foreign_totals.items() %}<p class="foreign-total">Plus {{ value|money(currency) }} priced separately</p>{% endfor %}
     </div>
@@ -50,7 +56,7 @@
   <section class="content-grid">
     <section class="panel chart-panel">
       <div class="panel-header">
-        <div><p class="eyebrow">Portfolio</p><h2>Value Over Time</h2></div>
+        <div><p class="eyebrow">Portfolio</p><h2>Value Over Time</h2><p class="range-change" id="rangeChange" aria-live="polite" hidden></p></div>
         <div class="segmented" role="group" aria-label="Chart range">
           <button type="button" data-days="30">1M</button>
           <button type="button" data-days="90">3M</button>
@@ -92,16 +98,18 @@
           {% set mover_rows = movers.gainers + movers.losers %}
           {% if mover_rows %}
           <div class="mover-list">
-            {% for item in movers.gainers[:2] %}
+            {% for item in movers.gainers[:3] %}
             <button class="mover-row" type="button" data-open-card="{{ item.card_id }}">
-              <span><strong>{{ item.name }}</strong><small>{{ item.game }}</small></span>
-              <span class="positive">+{{ "%.1f"|format(item.pct) }}%</span>
+              <span class="mover-thumb">{% if item.image %}<img src="{{ item.image }}" alt="" loading="lazy">{% endif %}</span>
+              <span class="mover-name"><strong>{{ item.name }}</strong><small>{{ item.game }} · now {{ item.price|money }}</small></span>
+              <span class="mover-change positive"><strong>+{{ "%.1f"|format(item.pct) }}%</strong><small>{{ "$%+.2f"|format(item.delta) }}</small></span>
             </button>
             {% endfor %}
-            {% for item in movers.losers[:2] %}
+            {% for item in movers.losers[:3] %}
             <button class="mover-row" type="button" data-open-card="{{ item.card_id }}">
-              <span><strong>{{ item.name }}</strong><small>{{ item.game }}</small></span>
-              <span class="negative">{{ "%.1f"|format(item.pct) }}%</span>
+              <span class="mover-thumb">{% if item.image %}<img src="{{ item.image }}" alt="" loading="lazy">{% endif %}</span>
+              <span class="mover-name"><strong>{{ item.name }}</strong><small>{{ item.game }} · now {{ item.price|money }}</small></span>
+              <span class="mover-change negative"><strong>{{ "%.1f"|format(item.pct) }}%</strong><small>{{ "$%+.2f"|format(item.delta) }}</small></span>
             </button>
             {% endfor %}
           </div>
@@ -164,25 +172,32 @@
 
   <section class="panel collection-panel">
     <div class="panel-header collection-header">
-      <div><p class="eyebrow">Collection</p><h2>Tracked Cards</h2></div>
+      <div><p class="eyebrow">Collection</p><h2>Tracked Cards</h2><p class="muted collection-summary" id="collectionSummary" aria-live="polite"></p></div>
       <div class="toolbar">
-        <input id="collectionSearch" class="input" type="search" placeholder="Search collection" aria-label="Search collection">
+        <div class="segmented view-toggle" role="group" aria-label="Collection layout">
+          <button type="button" data-view="list" class="active" aria-pressed="true">List</button>
+          <button type="button" data-view="binder" aria-pressed="false">Binder</button>
+        </div>
+        <input id="collectionSearch" class="input" type="search" placeholder="Search collection  ( / )" aria-label="Search collection">
         <select id="gameFilter" class="input" aria-label="Filter by game"><option value="all">All games</option><option value="MTG">MTG</option><option value="YGO">YGO</option><option value="PKM">Pokemon</option></select>
-        <select id="sortCards" class="input" aria-label="Sort cards"><option value="value">Value</option><option value="name">Name</option><option value="game">Game</option><option value="profit">Profit</option><option value="unpriced">Unpriced first</option></select>
+        <select id="sortCards" class="input" aria-label="Sort cards"><option value="value">Value</option><option value="name">Name</option><option value="game">Game</option><option value="profit">Profit</option><option value="change">Biggest move</option><option value="unpriced">Unpriced first</option></select>
       </div>
     </div>
     {% if cards %}
     <div class="card-list" id="cardList">
       {% for card in cards %}
-      <button class="card-row card-open" type="button" data-card-id="{{ card.card_id }}" data-name="{{ card.name|lower }}" data-game="{{ card.game }}" data-value="{{ card.value or 0 }}" data-profit="{{ card.profit_loss or 0 }}" data-priced="{{ 'yes' if card.value is not none else 'no' }}">
+      {% set trend = trends.get(card.card_id) %}
+      <button class="card-row card-open" type="button" data-card-id="{{ card.card_id }}" data-name="{{ card.name|lower }}" data-game="{{ card.game }}" data-finish="{{ card.finish or 'regular' }}" data-currency="{{ (card.currency or 'USD')|upper }}" data-value="{{ card.value or 0 }}" data-profit="{{ card.profit_loss or 0 }}" data-change="{{ trend.pct if trend else 0 }}" data-priced="{{ 'yes' if card.value is not none else 'no' }}">
         <span class="card-image-link">{% if card.image %}<img src="{{ card.image }}" alt="{{ card.name }}" loading="lazy">{% else %}<span class="image-placeholder">{{ card.game }}</span>{% endif %}</span>
         <span class="card-copy">
           <span class="card-title-line"><strong>{{ card.name }}</strong><span class="badge badge-{{ card.game }}">{{ card.game }}</span>{% if card.stale %}<span class="muted-pill">Stale</span>{% endif %}</span>
           <span class="card-meta">{{ card.set or "Set unknown" }} · {{ card.finish|title }} · {{ card.condition }} · x{{ card.quantity or 1 }}</span>
           <span class="card-values">
             <strong>{{ card.value|money(card.currency) }}</strong>
+            {% if trend and trend.delta %}<span class="change-chip {{ 'positive' if trend.delta > 0 else 'negative' }}" title="Per card, since the previous recorded price">{{ '▲' if trend.delta > 0 else '▼' }} {{ "%.1f"|format(trend.pct|abs) }}%</span>{% endif %}
             {% if card.profit_loss is not none %}<small class="{{ 'positive' if card.profit_loss >= 0 else 'negative' }}">P/L {{ card.profit_loss|money(card.currency) }}</small>{% elif card.stale %}<small>Using last-known data</small>{% endif %}
           </span>
+          {% if trend %}<span class="sparkline" data-series='{{ trend.series|tojson }}' title="Last {{ trend.series|length }} recorded prices"></span>{% endif %}
           <small class="price-source">{{ card.source or "Needs first refresh" }}{% if card.price_as_of %} · {{ card.price_as_of }}{% endif %}</small>
         </span>
       </button>
