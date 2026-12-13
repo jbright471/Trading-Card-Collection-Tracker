@@ -40,7 +40,7 @@ window.tcgSlab = {
       <div class="form-grid">
         <label class="field-label">Grading company<select class="input" data-slab-field="grader"><option value="">Not graded</option>${companies}</select></label>
         <label class="field-label">Grade<select class="input" data-slab-field="grade"></select></label>
-        <label class="field-label">Graded value / card<input class="input" data-slab-field="graded_value" type="number" min="0" step="0.01" placeholder="What it sells for" value="${card.graded_value == null ? "" : Number(card.graded_value).toFixed(2)}"></label>
+        <label class="field-label">Your own value / card<input class="input" data-slab-field="graded_value" type="number" min="0" step="0.01" placeholder="Blank = look it up" value="${card.graded_value == null ? "" : Number(card.graded_value).toFixed(2)}"></label>
         <label class="field-label">Cert number<input class="input" data-slab-field="cert" maxlength="32" pattern="[A-Za-z0-9\\-]+" title="Letters, numbers, and dashes" placeholder="Optional" value="${window.tcgEscapeAttr(card.cert || "")}"></label>
       </div>`;
   },

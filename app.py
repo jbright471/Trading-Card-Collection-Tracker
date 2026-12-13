@@ -27,7 +27,7 @@ from tcg_tracker.analytics import (
 )
 from tcg_tracker.grading import grade_options, make_slab
 from tcg_tracker.importer import parse_collection_csv
-from tcg_tracker.pricing import search_cards
+from tcg_tracker.pricing import fetch_graded_price, search_cards
 from tcg_tracker.refresh import RefreshManager
 from tcg_tracker.storage import TrackerStore
 
@@ -206,7 +206,14 @@ def create_app(config=None):
     @app.post("/api/cards/<card_id>/grade")
     def api_grade_card(card_id):
         try:
-            return jsonify(store.grade_card(card_id, request.get_json(silent=True) or {}))
+            result = store.grade_card(card_id, request.get_json(silent=True) or {})
+            card = store.card_detail(result["card_id"])
+            if card["grader"] and card["graded_value"] is None and not app.config["DISABLE_NETWORK"]:
+                try:
+                    store.set_graded_price(result["card_id"], fetch_graded_price(card, retries=0))
+                except (OSError, ValueError):
+                    app.logger.warning("Graded price lookup failed; the next refresh will retry")
+            return jsonify(result)
         except KeyError as exc:
             return jsonify({"error": str(exc)}), 404
         except (TypeError, ValueError, RuntimeError) as exc:

@@ -208,7 +208,7 @@ class TrackerStore:
                     }
                 )
                 if source_changed:
-                    card.update({"price": None, "stale": True})
+                    card.update({"price": None, "graded_market": None, "graded_uri": "", "stale": True})
                 apply_valuation(card)
                 break
         self.save_state(state if state else self.load_state())
@@ -291,6 +291,8 @@ class TrackerStore:
         for line in filter(None, (remaining_line, graded_line)):
             card = dict(source)
             card.update(entry_fields(parse_collection_line(line, row["game"])))
+            if (card["grader"], card["grade"]) != (source.get("grader"), source.get("grade")):
+                card.update({"graded_market": None, "graded_uri": ""})
             state["cards"].append(card)
         self._write_json(self.state_path, state)
         self.save_state(self.load_state())
@@ -298,6 +300,20 @@ class TrackerStore:
             "status": "graded" if slab else "cracked",
             "card_id": card_identity(row["game"], graded_line),
         }
+
+    def set_graded_price(self, card_id, price):
+        """Save a looked-up graded price without waiting for the next refresh."""
+        state = self.load_state()
+        for card in state["cards"]:
+            if card["card_id"] == card_id:
+                card.update(price)
+                apply_valuation(card)
+        self.save_state(self._with_total(state))
+
+    @staticmethod
+    def _with_total(state):
+        state["total_value"] = round(sum(card.get("value") or 0 for card in state["cards"]), 2)
+        return state
 
     def _move_card_history(self, game, old_line, new_line):
         """Carry price history across an edit, since a card's identity is its collection line."""
@@ -1122,6 +1138,8 @@ def cached_item_to_card(cached, entry=None, card_key=""):
         "currency": data.get("currency", "USD"),
         "market_currency": data.get("market_currency") or data.get("currency", "USD"),
         **slab_fields(entry.slab if entry else None),
+        "graded_market": data.get("graded_market"),
+        "graded_uri": data.get("graded_uri", ""),
         "source": data.get("source", "Legacy cache"),
         "price_as_of": None,
         "image": data.get("image", ""),

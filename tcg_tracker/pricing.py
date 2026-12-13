@@ -1,3 +1,4 @@
+import html
 import json
 import os
 import re
@@ -220,7 +221,68 @@ def fetch_entry(entry, today=None):
             "last_error": "",
         }
     )
+    if entry.slab and entry.slab.value is None:
+        result.update(fetch_graded_price(result))
     return apply_valuation(result)
+
+
+def fetch_graded_price(card, retries=None):
+    """Look up what a Pokemon slab sells for in its exact company and grade on PriceCharting.
+
+    Returns `graded_market` and `graded_uri`, with None and "" when the card or grade is not
+    listed. Connection problems raise, so a refresh keeps the last-known price instead.
+    """
+    missing = {"graded_market": None, "graded_uri": ""}
+    number = str(card.get("source_line") or "").partition("#")[2].split(" ")
+    number = next((part for part in number if part), "").rsplit("-", 1)[-1]
+    number = re.sub(r"^0+(?=\d)", "", number)
+    row = _graded_price_row(card.get("grader"), card.get("grade"))
+    if card.get("game") != "PKM" or not (number and card.get("set") and card.get("name") and row):
+        return missing
+
+    # PriceCharting files gallery subsets under their parent set.
+    card_set = re.sub(r" (?:Trainer|Galarian) Gallery$", "", card["set"])
+    reverse = card.get("price_finish") == "reverseHolofoil"
+    slug = _slug(f"{card['name']}{' reverse holo' if reverse else ''} {number}")
+    uri = f"https://www.pricecharting.com/game/pokemon-{_slug(card_set)}/{slug}"
+    page = request_text(urllib.parse.quote(uri, safe=":/&'"), accept="text/html", retries=retries)
+
+    # Unknown cards return a search page, so confirm the exact number, set, and version.
+    title = re.search(r"Full Price Guide:\s*(.*?)\s*#(\S+)\s*\(Pokemon (.*?)\)\s*</h2>", page, re.DOTALL)
+    if not title:
+        if "/search-products" in page or "Full Price Guide" not in page:
+            return missing
+        raise ValueError("Graded price page could not be read")
+    name, listed_number, listed_set = (html.unescape(part) for part in title.groups())
+    if (
+        listed_number.lower() != number.lower()
+        or _slug(listed_set) != _slug(card_set)
+        or ("[" in name) != reverse
+    ):
+        return missing
+    price = re.search(
+        rf"<td>\s*{re.escape(row)}\s*</td>\s*<td[^>]*>\s*\$([\d,]+(?:\.\d+)?)\s*</td>", page
+    )
+    if not price:
+        return missing
+    return {"graded_market": float(price[1].replace(",", "")), "graded_uri": uri}
+
+
+def _graded_price_row(grader, grade):
+    """PriceCharting lists 10s by company but groups lower grades across companies."""
+    number, _, special = str(grade or "").partition(" ")
+    if not number:
+        return ""
+    if number == "10":
+        return "" if grader == "GRADED" else {
+            ("BGS", "BLACK"): "BGS 10 Black",
+            ("CGC", "PRISTINE"): "CGC 10 Pristine",
+        }.get((grader, special), "" if special else f"{grader} 10")
+    return f"Grade {number if number == '9.5' else number.split('.')[0]}"
+
+
+def _slug(value):
+    return "-".join(re.sub(r"[^a-z0-9&' -]", "", str(value).lower()).replace("-", " ").split())
 
 
 def search_mtg(query):
@@ -419,25 +481,30 @@ def pokemon_price_detail(card, finish="regular"):
 
 
 def request_json(url):
+    return json.loads(request_text(url))
+
+
+def request_text(url, accept="application/json", retries=None):
+    retries = HTTP_MAX_RETRIES if retries is None else retries
     parsed_url = urllib.parse.urlparse(url)
     if parsed_url.scheme != "https" or not parsed_url.netloc:
         raise ValueError("Only HTTPS API URLs are allowed")
     last_error = None
     retryable = {408, 425, 429, 500, 502, 503, 504}
-    for attempt in range(HTTP_MAX_RETRIES + 1):
+    for attempt in range(retries + 1):
         try:
             _pace_scryfall_request(url)
-            request = urllib.request.Request(url, headers=DEFAULT_HEADERS)
+            request = urllib.request.Request(url, headers={**DEFAULT_HEADERS, "Accept": accept})
             with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:  # nosec B310
-                return json.loads(response.read().decode("utf-8"))
+                return response.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as exc:
             last_error = exc
-            if exc.code not in retryable or attempt >= HTTP_MAX_RETRIES:
+            if exc.code not in retryable or attempt >= retries:
                 raise
             time.sleep(_retry_delay_seconds(exc, attempt))
         except (urllib.error.URLError, TimeoutError) as exc:
             last_error = exc
-            if attempt >= HTTP_MAX_RETRIES:
+            if attempt >= retries:
                 raise
             time.sleep(min(HTTP_BACKOFF_SECONDS * (2**attempt), HTTP_BACKOFF_MAX_SECONDS))
     raise last_error

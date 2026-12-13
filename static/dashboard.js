@@ -262,8 +262,11 @@ async function openCard(cardId) {
 function renderCardDetail(card) {
   const content = document.getElementById("cardDialogContent");
   const slab = card.grader ? { grader: card.grader, grade: card.grade, label: card.grade_label } : null;
-  const ownValue = slab && card.graded_value != null;
-  const source = ownValue ? "Your graded value" : window.tcgEscape(card.source || "Price source unavailable");
+  const ownValue = card.graded_basis === "own";
+  const marketValue = card.graded_basis === "market";
+  const source = ownValue ? "Your graded value"
+    : marketValue ? `<a href="${window.tcgEscapeAttr(card.graded_uri)}" target="_blank" rel="noopener">PriceCharting</a> graded price`
+    : window.tcgEscape(card.source || "Price source unavailable");
   const certUrl = slab ? window.tcgSlab.certUrl(card) : "";
   const copies = Number(card.quantity || 1);
   content.innerHTML = `
@@ -283,7 +286,7 @@ function renderCardDetail(card) {
     <section class="detail-metrics">
       <div><span>${slab ? "Ungraded market / card" : "Market / card"}</span><strong>${window.tcgMoney(card.price, card.market_currency || card.currency)}</strong></div>
       ${slab
-        ? `<div><span>Graded value / card</span><strong>${ownValue ? window.tcgMoney(card.graded_value) : "Not set"}</strong><small>${ownValue ? gradePremium(card) : "Using the ungraded price for now"}</small></div>`
+        ? `<div><span>Graded value / card</span><strong>${card.graded_basis ? window.tcgMoney(card.unit_value) : "Not found"}</strong><small>${card.graded_basis ? gradePremium(card) : "Using the ungraded price for now"}</small></div>`
         : `<div><span>Condition estimate</span><strong>${window.tcgMoney(card.unit_value, card.currency)}</strong><small>${Math.round(Number(card.condition_multiplier || 1) * 100)}% of market</small></div>`}
       <div><span>Cost basis</span><strong>${card.buy_price == null ? "N/A" : window.tcgMoney(Number(card.buy_price) * Number(card.quantity || 1), card.currency)}</strong></div>
       <div><span>Unrealized P/L</span><strong class="${card.profit_loss == null ? "" : card.profit_loss >= 0 ? "positive" : "negative"}">${window.tcgMoney(card.profit_loss, card.currency)}</strong></div>
@@ -292,7 +295,7 @@ function renderCardDetail(card) {
       <div class="section-heading"><h3>Price History</h3><span>${card.history.length} ${card.history.length === 1 ? "point" : "points"}</span></div>
       <div class="mini-chart"><canvas id="cardHistoryCanvas"></canvas></div>
     </section>
-    <details class="sale-panel" id="slabPanel" ${slab && !ownValue ? "open" : ""}>
+    <details class="sale-panel" id="slabPanel" ${slab && !card.graded_basis ? "open" : ""}>
       <summary>${slab ? "Slab Details" : "Got It Graded?"}</summary>
       <form class="form-stack" id="slabForm">
         ${window.tcgSlab.fieldsHtml(card)}
@@ -342,8 +345,8 @@ function renderCardDetail(card) {
 }
 
 function gradePremium(card) {
-  const multiple = Number(card.graded_value) / Number(card.price);
-  if (!card.price || (card.market_currency || "USD") !== "USD" || !Number.isFinite(multiple)) return "Set by you";
+  const multiple = Number(card.unit_value) / Number(card.price);
+  if (!card.price || (card.market_currency || "USD") !== "USD" || !Number.isFinite(multiple)) return "";
   return `${multiple.toFixed(1)}x the ungraded price`;
 }
 

@@ -10,7 +10,7 @@ from tcg.main import unit_prices
 from tcg_tracker.core import build_card_line, card_identity, parse_collection_line
 from tcg_tracker.grading import make_slab
 from tcg_tracker.importer import parse_collection_csv
-from tcg_tracker.pricing import fetch_entry, refresh_collection
+from tcg_tracker.pricing import fetch_entry, fetch_graded_price, refresh_collection
 from tcg_tracker.storage import TrackerStore
 
 MARKET = {"game": "PKM", "name": "Lucario", "price": 20.0, "currency": "USD", "source": "Test"}
@@ -69,6 +69,92 @@ class SlabValueTests(unittest.TestCase):
         self.assertEqual(
             (card["value"], card["currency"], card["market_currency"]), (120.0, "USD", "EUR")
         )
+
+
+def guide_page(title="Lucario #174 (Pokemon Paldean Fates)"):
+    return f"""<h2>Full Price Guide: {title}</h2><table>
+        <tr><td>Grade 9</td> <td class="price js-price">$38.00</td></tr>
+        <tr><td>PSA 10</td> <td class="price js-price">$1,254.66</td></tr>
+        <tr><td>CGC 10</td> <td class="price js-price">-</td></tr>
+        <tr><td>CGC 10 Pristine</td> <td class="price js-price">$82.21</td></tr></table>"""
+
+
+SLAB = {
+    "game": "PKM",
+    "name": "Lucario",
+    "set": "Paldean Fates",
+    "source_line": "Lucario #sv04.5-174 (Foil) {PSA 10}",
+    "grader": "PSA",
+    "grade": "10",
+}
+
+
+class GradedPriceTests(unittest.TestCase):
+    def lookup(self, page=None, **changes):
+        with patch("tcg_tracker.pricing.request_text", return_value=page or guide_page()) as request:
+            price = fetch_graded_price({**SLAB, **changes})["graded_market"]
+        self.url = request.call_args.args[0] if request.called else None
+        return price
+
+    def test_price_matches_company_and_grade(self):
+        self.assertEqual(self.lookup(), 1254.66)
+        self.assertEqual(
+            self.url, "https://www.pricecharting.com/game/pokemon-paldean-fates/lucario-174"
+        )
+        self.assertEqual(self.lookup(grade="9"), 38.0)
+        self.assertEqual(self.lookup(grader="CGC", grade="10 PRISTINE"), 82.21)
+        self.assertIsNone(self.lookup(grader="CGC"))
+        self.assertIsNone(self.lookup(grader="BGS", grade="10 BLACK"))
+
+    def test_gallery_cards_use_the_parent_set(self):
+        page = guide_page("Gengar #TG06 (Pokemon Lost Origin)")
+        card = {"name": "Gengar", "set": "Lost Origin Trainer Gallery", "source_line": "Gengar #swsh11tg-TG06"}
+        self.assertEqual(self.lookup(page, **card), 1254.66)
+        self.assertTrue(self.url.endswith("/pokemon-lost-origin/gengar-tg06"))
+
+    def test_unknown_company_tens_and_other_games_are_not_looked_up(self):
+        self.assertIsNone(self.lookup(grader="GRADED"))
+        self.assertIsNone(self.url)
+        self.assertIsNone(self.lookup(game="MTG"))
+        self.assertIsNone(self.url)
+
+    def test_a_different_card_is_never_used(self):
+        for page in (
+            "<h1>Lucario 174 Prices</h1>",
+            guide_page("Lucario #17 (Pokemon Paldean Fates)"),
+            guide_page("Lucario #174 (Pokemon Evolutions)"),
+            guide_page("Lucario [Reverse Holo] #174 (Pokemon Paldean Fates)"),
+        ):
+            with self.subTest(page=page[:60]):
+                self.assertIsNone(self.lookup(page))
+
+    def test_refresh_uses_the_lookup_and_keeps_it_through_an_outage(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "my_cards.txt").write_text(
+                "[PKM] Lucario #sv04.5-174 (Foil) {PSA 10} | 200.00\n", encoding="utf-8"
+            )
+            store = TrackerStore(folder)
+            market = {**MARKET, "set": "Paldean Fates"}
+            with patch("tcg_tracker.pricing.fetch_pokemon", side_effect=lambda *_: dict(market)):
+                with patch("tcg_tracker.pricing.request_text", return_value=guide_page()):
+                    card = refresh_collection(store)["cards"][0]
+                self.assertEqual(
+                    (card["value"], card["profit_loss"], card["graded_basis"]),
+                    (1254.66, 1054.66, "market"),
+                )
+                with patch("tcg_tracker.pricing.request_text", side_effect=OSError("down")):
+                    card = refresh_collection(store)["cards"][0]
+                self.assertEqual((card["value"], card["stale"]), (1254.66, True))
+
+    def test_own_value_wins_without_a_lookup(self):
+        market = {**MARKET, "set": "Paldean Fates"}
+        with (
+            patch("tcg_tracker.pricing.fetch_pokemon", return_value=market),
+            patch("tcg_tracker.pricing.request_text") as request,
+        ):
+            card = fetch_entry(parse_collection_line("Lucario #sv04.5-174 {PSA 10 = 300}", "PKM"))
+        request.assert_not_called()
+        self.assertEqual((card["value"], card["graded_basis"]), (300.0, "own"))
 
 
 class GradeCardTests(unittest.TestCase):
@@ -138,6 +224,30 @@ class GradeCardTests(unittest.TestCase):
         )
         history = store.card_detail(revalued.get_json()["card_id"])["history"]
         self.assertEqual(history, [{"date": "2026-12-02", "value": 100.0}])
+
+    def test_sealing_prices_immediately_and_regrading_drops_the_old_price(self):
+        store = self.collect("[PKM] Lucario #1")
+        self.app.config["DISABLE_NETWORK"] = False
+        found = {"graded_market": 254.66, "graded_uri": "https://example.test"}
+        with patch("app.fetch_graded_price", return_value=found):
+            self.grade("Lucario #1", grader="PSA", grade="10")
+        self.assertEqual(store.load_state()["total_value"], 254.66)
+        with patch("app.fetch_graded_price", side_effect=OSError("down")):
+            response = self.grade("Lucario #1 {PSA 10}", grader="PSA", grade="9")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(store.load_state()["total_value"], 20.0)
+
+    def test_scheduled_refresh_publishes_looked_up_prices(self):
+        store = self.collect("[PKM] Lucario #1 {PSA 10}")
+        found = {"graded_market": 254.66, "graded_uri": "https://example.test"}
+        with (
+            patch("tcg_tracker.pricing.fetch_pokemon", side_effect=lambda *_: dict(MARKET)),
+            patch("tcg_tracker.pricing.fetch_graded_price", return_value=found),
+            patch("tcg.cards.REQUEST_DELAY", 0),
+        ):
+            items, _ = process_file(self.file)
+        card = store.publish_scheduled_refresh(items)["cards"][0]
+        self.assertEqual((card["value"], card["graded_basis"]), (254.66, "market"))
 
     def test_scheduled_refresh_publishes_graded_values(self):
         store = self.collect("[PKM] Lucario #1 {PSA 10 = 100.00} | 30.00", "[PKM] Lucario #1")

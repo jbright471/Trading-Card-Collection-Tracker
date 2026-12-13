@@ -92,7 +92,9 @@ Select any tracked card to open its detail drawer. From there you can:
 - Archive a card without recording a sale or permanently delete it.
 - Open **Got It Graded?** to seal a card in a slab, including one copy out of a stack. **Crack it out** reverses it.
 
-Price providers do not supply graded prices, so you set a slab's value yourself; **See recent sold prices** opens matching sold listings. Until you set one, the slab uses the ungraded market price and is marked **Ungraded price**.
+Pokemon slabs are priced automatically for their exact company and grade from [PriceCharting](https://www.pricecharting.com), when you seal them and on every refresh. Grades below 10 use PriceCharting's all-company price for that grade. Enter your own value to override the lookup; **See recent sold prices** opens matching sold listings. Magic and Yu-Gi-Oh! slabs, and cards or grades PriceCharting does not list, need your own value; until then they use the ungraded market price and are marked **Ungraded price**.
+
+PriceCharting's terms allow personal use of its prices with a visible link. Do not expose them through a public deployment without its permission.
 
 Sales and purchases appear under **Data > Activity**. Realized and unrealized profit remain separate.
 
@@ -171,4 +173,4 @@ An optional PIN protects collection-changing actions and private downloads. It i
 | `tests/` | Offline unit and route tests. |
 | `Dockerfile`, `compose.yml` | Docker and Portainer deployment. |
 
-Price data comes from Scryfall, YGOPRODeck, and TCGdex. Availability and market coverage depend on those services.
+Price data comes from Scryfall, YGOPRODeck, TCGdex, and PriceCharting (graded Pokemon cards). Availability and market coverage depend on those services.
