@@ -174,3 +174,7 @@ An optional PIN protects collection-changing actions and private downloads. It i
 | `Dockerfile`, `compose.yml` | Docker and Portainer deployment. |
 
 Price data comes from Scryfall, YGOPRODeck, TCGdex, and PriceCharting (graded Pokemon cards). Availability and market coverage depend on those services.
+
+## License
+
+The code is available under the [MIT License](LICENSE). Card data, prices, and images belong to their providers and follow their own terms.
