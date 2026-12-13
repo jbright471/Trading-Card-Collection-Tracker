@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
+from .grading import Slab, slab_fields, split_slab
+
 FINISH_LABELS = {
     "regular": "",
     "foil": "Foil",
@@ -39,6 +41,7 @@ class CardEntry:
     finish: str = "regular"
     condition: str = "NM"
     buy_price: float | None = None
+    slab: Slab | None = None
 
 
 def parse_collection_line(line, game):
@@ -47,6 +50,7 @@ def parse_collection_line(line, game):
         raise ValueError("line is required")
 
     card_part, buy_price = _split_buy_price(raw_line)
+    slab, card_part = split_slab(card_part)
     quantity, card_part = _split_quantity(card_part)
     condition, card_part = _split_condition(card_part)
     finish, card_part = _split_finish(card_part)
@@ -59,10 +63,11 @@ def parse_collection_line(line, game):
         finish=finish,
         condition=condition,
         buy_price=buy_price,
+        slab=slab,
     )
 
 
-def build_card_line(card_line, quantity=1, finish="regular", buy_price="", condition=""):
+def build_card_line(card_line, quantity=1, finish="regular", buy_price="", condition="", slab=None):
     name = " ".join(str(card_line).strip().split())
     if not name:
         raise ValueError("card_line is required")
@@ -80,8 +85,11 @@ def build_card_line(card_line, quantity=1, finish="regular", buy_price="", condi
     if condition and condition != "NM":
         parts.append(f"[{condition}]")
 
+    if slab:
+        parts.append(slab.token())
+
     line = " ".join(parts)
-    buy_price = str(buy_price or "").strip()
+    buy_price = "" if buy_price is None else str(buy_price).strip()
     if buy_price:
         line = f"{line} | {float(buy_price):.2f}"
     return line
@@ -97,6 +105,60 @@ def adjusted_price(price, condition="NM"):
         return None
     multiplier = CONDITION_MULTIPLIERS.get(str(condition or "NM").upper(), 1.0)
     return round(float(price) * multiplier, 2)
+
+
+def entry_fields(entry):
+    """Card fields that always come from the collection line rather than a price provider."""
+    return {
+        "card_id": card_identity(entry.game, entry.raw_line),
+        "card_key": f"{entry.game}|{entry.raw_line}",
+        "source_line": entry.raw_line,
+        "quantity": entry.quantity,
+        "finish": entry.finish,
+        "condition": entry.condition,
+        "buy_price": entry.buy_price,
+        **slab_fields(entry.slab),
+    }
+
+
+def apply_valuation(card):
+    """Set a card's unit value, total, and P/L from its market price, condition, and grade.
+
+    A slab uses its graded value (always USD). Until one is set it falls back to the full
+    ungraded market price, because raw-condition discounts do not apply to a graded card.
+    """
+    market_currency = card.get("market_currency") or card.get("currency") or "USD"
+    card["market_currency"] = market_currency
+    base_price = _number_or_none(card.get("price"))
+    graded_value = _number_or_none(card.get("graded_value"))
+    if card.get("grader") and graded_value is not None:
+        unit_value = graded_value
+        card["currency"] = "USD"
+        card["condition_multiplier"] = 1.0
+    else:
+        condition = "NM" if card.get("grader") else card.get("condition")
+        unit_value = adjusted_price(base_price, condition)
+        card["currency"] = market_currency
+        card["condition_multiplier"] = (
+            round(unit_value / base_price, 2) if unit_value is not None and base_price else 1.0
+        )
+    quantity = int(card.get("quantity") or 1)
+    buy_price = _number_or_none(card.get("buy_price"))
+    card["unit_value"] = unit_value
+    card["value"] = round(unit_value * quantity, 2) if unit_value is not None else None
+    card["profit_loss"] = (
+        round((unit_value - buy_price) * quantity, 2)
+        if unit_value is not None and buy_price is not None
+        else None
+    )
+    return card
+
+
+def _number_or_none(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _split_buy_price(line):

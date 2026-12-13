@@ -5,16 +5,19 @@ import time
 import uuid
 import zipfile
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 from .core import (
-    adjusted_price,
+    apply_valuation,
     build_card_line,
     card_identity,
+    entry_fields,
     get_refresh_status,
     parse_collection_line,
 )
+from .grading import make_slab, slab_fields
 
 GAME_FILES = {
     "MTG": "mtg_cards.txt",
@@ -126,10 +129,12 @@ class TrackerStore:
             if not game_filter or row["game"] == game_filter
         ]
 
-    def add_card(self, game, card_line, quantity=1, finish="regular", buy_price="", condition=""):
+    def add_card(self, game, card_line, quantity=1, finish="regular", buy_price="", condition="", slab=None):
+        if slab and slab.cert and int(quantity or 1) != 1:
+            raise ValueError("A cert number belongs to a single card. Add one copy at a time.")
         normalized_game = self.normalize_game(game)
         path = self.unified_collection_path or self.card_file(normalized_game)
-        new_line = build_card_line(card_line, quantity, finish, buy_price, condition)
+        new_line = build_card_line(card_line, quantity, finish, buy_price, condition, slab)
         file_line = new_line
         if path.name == LEGACY_COLLECTION_FILE and normalized_game != "MTG":
             file_line = f"[{normalized_game}] {new_line}"
@@ -174,7 +179,7 @@ class TrackerStore:
         finish = str(payload.get("finish", entry.finish) or "regular").lower()
         condition = str(payload.get("condition", entry.condition) or "NM").upper()
         buy_price = payload.get("buy_price", entry.buy_price if entry.buy_price is not None else "")
-        replacement = build_card_line(card_line, quantity, finish, buy_price, condition)
+        replacement = build_card_line(card_line, quantity, finish, buy_price, condition, entry.slab)
         file_line = replacement
         if row["path"].name == LEGACY_COLLECTION_FILE and row["game"] != "MTG":
             file_line = f"[{row['game']}] {replacement}"
@@ -185,10 +190,12 @@ class TrackerStore:
             self._write_lines(row["path"], lines)
 
         new_id = card_identity(row["game"], replacement)
+        source_changed = entry.name != card_line or entry.finish != finish
+        if not source_changed:
+            self._move_card_history(row["game"], entry.raw_line, replacement)
         state = self._read_json(self.state_path, {})
         for card in state.get("cards", []):
             if card.get("card_id") == card_id or card.get("source_line") == entry.raw_line:
-                source_changed = entry.name != card_line or entry.finish != finish
                 card.update(
                     {
                         "card_id": new_id,
@@ -201,12 +208,112 @@ class TrackerStore:
                     }
                 )
                 if source_changed:
-                    card.update({"price": None, "value": None, "profit_loss": None, "stale": True})
-                else:
-                    _revalue_card(card)
+                    card.update({"price": None, "stale": True})
+                apply_valuation(card)
                 break
         self.save_state(state if state else self.load_state())
         return {"status": "updated", "card_id": new_id, "line": file_line}
+
+    def grade_card(self, card_id, payload):
+        """Grade, regrade, revalue, or crack out copies of a card.
+
+        Grading part of a stack splits those copies into their own entry. Copies that end up
+        identical to an existing entry join it, so cracking a slab undoes a split.
+        """
+        row = self._find_collection_row(card_id)
+        entry = row["entry"]
+        slab = make_slab(
+            payload.get("grader"), payload.get("grade"), payload.get("cert"), payload.get("graded_value")
+        )
+        if slab is None and entry.slab is None:
+            raise ValueError("Choose a grading company")
+        copies = int(payload.get("copies") or entry.quantity)
+        if copies < 1 or copies > entry.quantity:
+            raise ValueError(f"Copies must be between 1 and {entry.quantity}")
+        if slab and slab.cert and copies != 1:
+            raise ValueError("A cert number belongs to a single card. Grade one copy at a time.")
+
+        # Keep the last market data so the new entry is priced before the next refresh.
+        state = self.load_state()
+        source = next(card for card in state["cards"] if card["card_id"] == card_id)
+
+        def line_for(quantity, line_slab):
+            buy_price = "" if entry.buy_price is None else f"{entry.buy_price:.2f}"
+            return build_card_line(
+                entry.name, quantity, entry.finish, buy_price, entry.condition, line_slab
+            )
+
+        with self.data_lock():
+            row = self._find_collection_row(card_id)
+            twin = None
+            for other in self._collection_rows():
+                if other["index"] == row["index"] and other["path"] == row["path"]:
+                    continue
+                other_entry = other["entry"]
+                if (
+                    slab
+                    and slab.cert
+                    and other_entry.slab
+                    and (other_entry.slab.grader, other_entry.slab.cert) == (slab.grader, slab.cert)
+                ):
+                    raise ValueError(f"{slab.grader} cert {slab.cert} is already in your collection")
+                if other["path"] == row["path"] and replace(
+                    other_entry, raw_line="", quantity=1
+                ) == replace(entry, raw_line="", quantity=1, slab=slab):
+                    twin = other
+
+            remaining = entry.quantity - copies
+            graded_line = line_for(copies + (twin["entry"].quantity if twin else 0), slab)
+            remaining_line = line_for(remaining, entry.slab) if remaining else None
+            prefix = (
+                f"[{row['game']}] "
+                if row["path"].name == LEGACY_COLLECTION_FILE and row["game"] != "MTG"
+                else ""
+            )
+            lines = self._read_file_lines(row["path"])
+            if twin:
+                lines[twin["index"]] = prefix + graded_line
+                lines[row["index"]] = prefix + remaining_line if remaining_line else None
+            elif remaining_line:
+                lines[row["index"]] = prefix + remaining_line
+                lines.append(prefix + graded_line)
+            else:
+                lines[row["index"]] = prefix + graded_line
+            self._write_lines(row["path"], [line for line in lines if line is not None])
+
+        if remaining_line:
+            self._move_card_history(row["game"], entry.raw_line, remaining_line)
+        elif entry.slab and slab and (entry.slab.grader, entry.slab.grade) == (slab.grader, slab.grade):
+            self._move_card_history(row["game"], entry.raw_line, graded_line)
+        if twin:
+            self._move_card_history(row["game"], twin["entry"].raw_line, graded_line)
+
+        for line in filter(None, (remaining_line, graded_line)):
+            card = dict(source)
+            card.update(entry_fields(parse_collection_line(line, row["game"])))
+            state["cards"].append(card)
+        self._write_json(self.state_path, state)
+        self.save_state(self.load_state())
+        return {
+            "status": "graded" if slab else "cracked",
+            "card_id": card_identity(row["game"], graded_line),
+        }
+
+    def _move_card_history(self, game, old_line, new_line):
+        """Carry price history across an edit, since a card's identity is its collection line."""
+        moves = {
+            card_identity(game, old_line): card_identity(game, new_line),
+            f"{game}|{old_line}": f"{game}|{new_line}",
+        }
+        history = self.read_card_history()
+        changed = False
+        for values in history.values():
+            for old_key, new_key in moves.items():
+                if old_key != new_key and old_key in values:
+                    values.setdefault(new_key, values.pop(old_key))
+                    changed = True
+        if changed:
+            self._write_json(self.card_history_path, history)
 
     def delete_card(self, card_id):
         row = self._find_collection_row(card_id)
@@ -328,14 +435,8 @@ class TrackerStore:
                 card = dict(previous) if previous else entry_to_card(entry)
                 card.update(
                     {
-                        "card_id": identity,
-                        "card_key": card_key,
-                        "source_line": entry.raw_line,
+                        **entry_fields(entry),
                         "game": entry.game,
-                        "quantity": entry.quantity,
-                        "finish": entry.finish,
-                        "condition": entry.condition,
-                        "buy_price": entry.buy_price,
                         "stale": True,
                     }
                 )
@@ -352,7 +453,7 @@ class TrackerStore:
                 )
             else:
                 card["last_error"] = ""
-            _revalue_card(card)
+            apply_valuation(card)
             cards.append(card)
 
         total_value = sum(
@@ -837,18 +938,8 @@ class TrackerStore:
                     card = candidate
             if card:
                 card = dict(card)
-                card.update(
-                    {
-                        "card_id": identity,
-                        "card_key": f"{entry.game}|{entry.raw_line}",
-                        "source_line": entry.raw_line,
-                        "quantity": entry.quantity,
-                        "finish": entry.finish,
-                        "condition": entry.condition,
-                        "buy_price": entry.buy_price,
-                    }
-                )
-                _revalue_card(card)
+                card.update(entry_fields(entry))
+                apply_valuation(card)
             else:
                 card = entry_to_card(entry)
             cards.append(card)
@@ -985,30 +1076,19 @@ class TrackerStore:
 
 
 def entry_to_card(entry):
-    identity = card_identity(entry.game, entry.raw_line)
-    return {
-        "card_id": identity,
-        "card_key": f"{entry.game}|{entry.raw_line}",
-        "source_line": entry.raw_line,
+    return apply_valuation({
+        **entry_fields(entry),
         "game": entry.game,
         "name": entry.name,
         "set": "",
         "price": None,
-        "unit_value": None,
-        "quantity": entry.quantity,
-        "finish": entry.finish,
-        "condition": entry.condition,
-        "condition_multiplier": 1.0,
-        "buy_price": entry.buy_price,
-        "value": None,
-        "profit_loss": None,
         "currency": "USD",
         "source": "",
         "price_as_of": None,
         "image": "",
         "uri": "#",
         "stale": True,
-    }
+    })
 
 
 def cached_item_to_card(cached, entry=None, card_key=""):
@@ -1040,29 +1120,14 @@ def cached_item_to_card(cached, entry=None, card_key=""):
         "value": value,
         "profit_loss": _float_or_none(cached.get("profit_loss")),
         "currency": data.get("currency", "USD"),
+        "market_currency": data.get("market_currency") or data.get("currency", "USD"),
+        **slab_fields(entry.slab if entry else None),
         "source": data.get("source", "Legacy cache"),
         "price_as_of": None,
         "image": data.get("image", ""),
         "uri": data.get("uri", "#"),
         "stale": bool(cached.get("stale", False)),
     }
-
-
-def _revalue_card(card):
-    base_price = _float_or_none(card.get("price"))
-    unit_value = adjusted_price(base_price, card.get("condition"))
-    card["unit_value"] = unit_value
-    card["condition_multiplier"] = (
-        round(unit_value / base_price, 2) if unit_value is not None and base_price else 1.0
-    )
-    quantity = int(card.get("quantity") or 1)
-    card["value"] = round(unit_value * quantity, 2) if unit_value is not None else None
-    buy_price = _float_or_none(card.get("buy_price"))
-    card["profit_loss"] = (
-        round((unit_value - buy_price) * quantity, 2)
-        if unit_value is not None and buy_price is not None
-        else None
-    )
 
 
 def _target_progress(current, target, operator, is_deal):

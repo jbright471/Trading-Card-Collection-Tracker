@@ -15,6 +15,7 @@ window.addEventListener("DOMContentLoaded", () => {
     if (searchInput.value.trim()) runSearch();
   });
   form.addEventListener("submit", addSelectedCard);
+  resetSlabFields();
   document.getElementById("watchSelected").addEventListener("click", () => {
     document.getElementById("quickWishlist").hidden = false;
     document.getElementById("quickTarget").focus();
@@ -82,7 +83,7 @@ function selectCard(card, row) {
   const selected = document.getElementById("selectedCard");
   selected.className = "selected-card";
   selected.innerHTML = `
-    ${card.image ? `<img class="selected-preview" src="${window.tcgEscapeAttr(card.image)}" alt="${window.tcgEscapeAttr(card.name)}">` : '<div class="preview-placeholder">No Image</div>'}
+    ${card.image ? `<div class="selected-preview selected-art"><img src="${window.tcgEscapeAttr(card.image)}" alt="${window.tcgEscapeAttr(card.name)}"></div>` : '<div class="preview-placeholder">No Image</div>'}
     <div class="selected-copy">
       <h1>${escapeHtml(card.name)}</h1>
       <p class="muted">${escapeHtml(card.set || "Set unknown")} · ${escapeHtml(card.game)}</p>
@@ -97,8 +98,25 @@ function selectCard(card, row) {
   });
   const preferred = document.querySelector('input[name="finish"]:not(:disabled)');
   if (!document.querySelector('input[name="finish"]:checked:not(:disabled)') && preferred) preferred.checked = true;
+  showSlabPreview(window.tcgSlab.current(document.getElementById("slabFields")));
   document.getElementById("addForm").hidden = false;
   document.getElementById("addLayout").classList.add("show-detail");
+}
+
+function resetSlabFields() {
+  const fields = document.getElementById("slabFields");
+  fields.innerHTML = window.tcgSlab.fieldsHtml();
+  window.tcgSlab.bind(fields, null, showSlabPreview);
+  document.getElementById("slabPanel").open = false;
+  showSlabPreview(null);
+}
+
+function showSlabPreview(slab) {
+  const art = document.querySelector("#selectedCard .selected-art");
+  if (art) window.tcgSlab.dress(art, slab);
+  const link = document.getElementById("slabSoldLink");
+  link.hidden = !slab || !selectedCard;
+  if (!link.hidden) link.href = window.tcgSlab.soldUrl(selectedCard, slab);
 }
 
 async function addSelectedCard(event) {
@@ -117,6 +135,7 @@ async function addSelectedCard(event) {
     condition: document.getElementById("conditionInput").value,
     buy_price: document.getElementById("buyPriceInput").value.trim(),
     quantity: document.getElementById("quantityInput").value || 1,
+    ...window.tcgSlab.current(document.getElementById("slabFields")),
   };
 
   try {
@@ -129,6 +148,7 @@ async function addSelectedCard(event) {
     button.textContent = "Add to Collection";
     document.getElementById("quantityInput").value = "1";
     document.getElementById("buyPriceInput").value = "";
+    resetSlabFields();
   } catch (error) {
     showToast(error.message);
     button.textContent = "Add to Collection";

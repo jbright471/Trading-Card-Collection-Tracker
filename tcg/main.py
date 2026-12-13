@@ -72,6 +72,14 @@ def run():
             raise
 
 
+def unit_prices(items):
+    """Per-card prices for history, matching what the web refresh records for stacks."""
+    return {
+        item['card_key']: f"{item['sort_val'] / item['quantity']:.2f}"
+        for item in items if item['price_str'] != 'N/A' and not item.get('stale')
+    }
+
+
 def _run_locked(store, started_at):
     collection_count = len(store.read_entries())
     wishlist_count = store.count_wishlist_items()
@@ -139,7 +147,7 @@ def _run_locked(store, started_at):
     today = datetime.now().strftime('%Y-%m-%d')
     # Only count non-stale items as "current" prices so history reflects actual fetched data
     display_names = {item['card_key']: item['data']['name'] for item in all_data}
-    save_card_history(today, current_prices)
+    save_card_history(today, unit_prices(all_data))
     card_history = load_card_history()
     movers_data = compute_daily_movers(card_history, display_names)
     value_history = load_value_history()

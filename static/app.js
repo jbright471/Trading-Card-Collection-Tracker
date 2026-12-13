@@ -18,7 +18,7 @@ window.tcgApiFetch = async function tcgApiFetch(url, options = {}) {
 };
 
 window.tcgMoney = function tcgMoney(value, currency = "USD") {
-  const number = Number(value);
+  const number = value == null ? NaN : Number(value);
   if (!Number.isFinite(number)) return "N/A";
   try {
     return new Intl.NumberFormat("en-US", { style: "currency", currency }).format(number);

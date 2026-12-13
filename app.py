@@ -25,6 +25,7 @@ from tcg_tracker.analytics import (
     portfolio_breakdowns,
     transaction_summary,
 )
+from tcg_tracker.grading import grade_options, make_slab
 from tcg_tracker.importer import parse_collection_csv
 from tcg_tracker.pricing import search_cards
 from tcg_tracker.refresh import RefreshManager
@@ -108,7 +109,7 @@ def create_app(config=None):
 
     @app.get("/add")
     def add_card_page():
-        return render_template("add.html")
+        return render_template("add.html", grade_options=grade_options())
 
     @app.get("/data")
     def data_page():
@@ -173,6 +174,7 @@ def create_app(config=None):
                     payload.get("finish", "regular"),
                     payload.get("buy_price", ""),
                     payload.get("condition", ""),
+                    _slab_from(payload),
                 )
             )
         except (TypeError, ValueError, RuntimeError) as exc:
@@ -200,6 +202,15 @@ def create_app(config=None):
             return jsonify(store.delete_card(card_id))
         except KeyError as exc:
             return jsonify({"error": str(exc)}), 404
+
+    @app.post("/api/cards/<card_id>/grade")
+    def api_grade_card(card_id):
+        try:
+            return jsonify(store.grade_card(card_id, request.get_json(silent=True) or {}))
+        except KeyError as exc:
+            return jsonify({"error": str(exc)}), 404
+        except (TypeError, ValueError, RuntimeError) as exc:
+            return jsonify({"error": str(exc)}), 400
 
     @app.post("/api/cards/<card_id>/sell")
     def api_sell_card(card_id):
@@ -327,6 +338,7 @@ def create_app(config=None):
                     row.get("finish", "regular"),
                     row.get("buy_price", ""),
                     row.get("condition", "NM"),
+                    _slab_from(row),
                 )
             except (TypeError, ValueError, RuntimeError):
                 invalid += 1
@@ -413,6 +425,7 @@ def dashboard_context(store):
         "transaction_summary": transaction_summary(transactions),
         "notifications": store.list_notifications(limit=5),
         "excel_available": store.excel_path.exists(),
+        "grade_options": grade_options(),
     }
 
 
@@ -487,6 +500,12 @@ def freshness_snapshot(status):
     if status.get("days_old") is not None:
         return f"{status['days_old']} days old"
     return "Needs refresh"
+
+
+def _slab_from(payload):
+    return make_slab(
+        payload.get("grader"), payload.get("grade"), payload.get("cert"), payload.get("graded_value")
+    )
 
 
 def _require_download_access(app):

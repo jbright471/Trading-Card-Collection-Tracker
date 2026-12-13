@@ -82,7 +82,7 @@ def process_file(filename, default_game='MTG', last_run_prices=None, last_run_da
             trend_diff = None
             sort_val = -1.0
 
-            if unit_price_str not in (None, "", 'N/A'):
+            if data.get("value") is not None or unit_price_str not in (None, "", 'N/A'):
                 try:
                     total_price = data.get("value")
                     if total_price is None:

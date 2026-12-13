@@ -10,9 +10,9 @@ from datetime import date
 from email.utils import parsedate_to_datetime
 
 from .core import (
-    CONDITION_MULTIPLIERS,
-    adjusted_price,
+    apply_valuation,
     card_identity,
+    entry_fields,
     parse_collection_line,
     update_history,
 )
@@ -73,17 +73,12 @@ def refresh_collection(store, today=None, progress=None):
             fallback = dict(previous) if previous else entry_to_card(entry)
             fallback.update(
                 {
-                    "card_id": identity,
-                    "card_key": f"{entry.game}|{entry.raw_line}",
-                    "source_line": entry.raw_line,
-                    "quantity": entry.quantity,
-                    "finish": entry.finish,
-                    "condition": entry.condition,
-                    "buy_price": entry.buy_price,
+                    **entry_fields(entry),
                     "stale": True,
                     "last_error": str(exc),
                 }
             )
+            apply_valuation(fallback)
             cards.append(fallback)
             failures.append({"card_id": identity, "game": entry.game, "name": entry.name, "error": str(exc)})
         else:
@@ -217,28 +212,15 @@ def fetch_entry(entry, today=None):
     else:
         raise ValueError(f"Unsupported game: {entry.game}")
 
-    base_price = price_to_float(result.get("price"))
-    unit_value = adjusted_price(base_price, entry.condition)
-    quantity = entry.quantity
     result.update(
         {
-            "card_id": card_identity(entry.game, entry.raw_line),
-            "card_key": f"{entry.game}|{entry.raw_line}",
-            "source_line": entry.raw_line,
-            "quantity": quantity,
-            "finish": entry.finish,
-            "condition": entry.condition,
-            "condition_multiplier": CONDITION_MULTIPLIERS.get(entry.condition, 1.0),
-            "buy_price": entry.buy_price,
-            "unit_value": unit_value,
-            "value": round(unit_value * quantity, 2) if unit_value is not None else None,
-            "profit_loss": _profit_loss(unit_value, quantity, entry.buy_price),
+            **entry_fields(entry),
             "price_as_of": (today or date.today()).isoformat(),
             "stale": False,
             "last_error": "",
         }
     )
-    return result
+    return apply_valuation(result)
 
 
 def search_mtg(query):
@@ -493,9 +475,3 @@ def price_to_float(price):
         return float(price)
     except (TypeError, ValueError):
         return None
-
-
-def _profit_loss(unit_price, quantity, buy_price):
-    if unit_price is None or buy_price is None:
-        return None
-    return round((unit_price - buy_price) * quantity, 2)

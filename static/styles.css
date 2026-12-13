@@ -1733,3 +1733,100 @@ dialog::backdrop {
   .card-list[data-view="binder"] .card-image-link,
   .drawer-card-art { transition: none; transform: none; }
 }
+
+/* Graded cards sit in a clear slab with a label in the grading company's colors. */
+.slab,
+.card-list[data-view="binder"] .card-image-link.slab {
+  --slab-bg: #e8ecf1;
+  --slab-ink: #1f2937;
+  --slab-edge: #94a3b8;
+  container-type: inline-size;
+  position: relative;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 3.5%;
+  height: auto;
+  aspect-ratio: 0.585;
+  padding: 5%;
+  border-radius: 7px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.62), rgba(190, 205, 222, 0.34) 45%, rgba(255, 255, 255, 0.5));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.75), inset 0 0 0 3px rgba(100, 116, 139, 0.2), 0 0 0 1px rgba(100, 116, 139, 0.4), var(--shadow);
+}
+:root[data-theme="dark"] .card-list .slab,
+:root[data-theme="dark"] .slab {
+  background: linear-gradient(135deg, rgba(226, 236, 248, 0.3), rgba(148, 163, 184, 0.14) 45%, rgba(226, 236, 248, 0.24));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.3), inset 0 0 0 3px rgba(15, 23, 42, 0.35), 0 0 0 1px rgba(148, 163, 184, 0.35), var(--shadow);
+}
+.slab > img,
+.slab > .image-placeholder {
+  flex: 1 1 0;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  object-fit: contain;
+  border-radius: 3px;
+}
+.slab-label {
+  flex: 0 0 17%;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4%;
+  padding: 0 6%;
+  border: 1px solid var(--slab-edge);
+  border-top-width: 3px;
+  border-radius: 3px;
+  background: var(--slab-bg);
+  color: var(--slab-ink);
+  line-height: 1.05;
+  text-align: left;
+}
+.slab-copy { min-width: 0; }
+.slab-label b,
+.slab-label small { display: block; white-space: nowrap; }
+.slab-label b { font-size: 10cqw; font-weight: 900; }
+.slab-label small { margin: 0; color: inherit; font-size: 7.5cqw; font-weight: 700; }
+.slab-label strong { margin: 0; color: inherit; font-size: 17cqw; font-weight: 900; }
+
+/* Label colors are set on the label itself so every view shares them. */
+.slab[data-grader="PSA"] .slab-label { --slab-bg: #ffffff; --slab-ink: #1a1a1a; --slab-edge: #d3202e; }
+.slab[data-grader="BGS"] .slab-label { --slab-bg: linear-gradient(120deg, #cfd5dc, #f3f5f7 50%, #bcc4cd); --slab-ink: #20262d; --slab-edge: #8a949f; }
+.slab[data-grader="CGC"] .slab-label { --slab-bg: #f5f9ff; --slab-ink: #0c2f63; --slab-edge: #1c62b9; }
+.slab[data-grader="SGC"] .slab-label { --slab-bg: #141414; --slab-ink: #ffffff; --slab-edge: #4b4b4b; }
+.slab[data-grader="TAG"] .slab-label { --slab-bg: #17212b; --slab-ink: #7be3d0; --slab-edge: #2f9d8a; }
+.slab[data-grader="ACE"] .slab-label { --slab-bg: #f4efff; --slab-ink: #3b1c78; --slab-edge: #6d3fd0; }
+.slab[data-grader="BGS"][data-grade="9.5"] .slab-label,
+.slab[data-grader="BGS"][data-grade="10"] .slab-label,
+.slab[data-grader][data-grade="10 PRISTINE"] .slab-label { --slab-bg: linear-gradient(120deg, #d9b24c, #f8e7a8 50%, #c99a2e); --slab-ink: #2f2204; --slab-edge: #a87a16; }
+.slab[data-grader="BGS"][data-grade="10 BLACK"] .slab-label { --slab-bg: linear-gradient(120deg, #0b0b0d, #33343a 50%, #0b0b0d); --slab-ink: #f0d58a; --slab-edge: #d9b24c; }
+
+.slab-fields { margin-top: 18px; }
+.add-form .slab-fields label { text-transform: none; }
+.drawer-card-heading .slab-summary { color: var(--text); font-weight: 800; }
+.selected-art { overflow: hidden; }
+.selected-art > img { display: block; width: 100%; }
+.selected-art.slab { display: flex; }
+#slabSoldLink[hidden] { display: none; }
+
+/* The label drops in as the case goes on, then a light sweep marks the seal. */
+.slab .slab-label { animation: slab-label-in 0.28s ease-out; }
+.card-list .slab .slab-label { animation: none; }
+.slab.sealing { animation: slab-press 0.5s ease-out; }
+.slab.sealing::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(105deg, transparent 35%, rgba(255, 255, 255, 0.85) 50%, transparent 65%);
+  background-size: 300% 100%;
+  opacity: 1;
+  animation: slab-sweep 0.8s ease-out forwards;
+}
+@keyframes slab-label-in { from { opacity: 0; transform: translateY(-60%); } }
+@keyframes slab-press { 0% { scale: 1.07; } 60% { scale: 0.98; } 100% { scale: 1; } }
+@keyframes slab-sweep { from { background-position: 100% 0; } to { background-position: 0 0; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .slab .slab-label,
+  .slab.sealing,
+  .slab.sealing::after { animation: none; }
+}

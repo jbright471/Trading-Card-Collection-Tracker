@@ -64,6 +64,8 @@ def write_excel(items, total_value, total_profit_loss):
     for item in items:
         d = item['data']
         note = f"x{item['quantity']}" if item['quantity'] > 1 else ""
+        if d.get('grader'):
+            note = f"{note} {d['grader']} {d['grade']}".strip()
         if item['profit_loss'] is not None:
             sign = "+" if item['profit_loss'] >= 0 else ""
             note += f" (P/L: {sign}${item['profit_loss']:.2f})"

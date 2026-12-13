@@ -8,6 +8,7 @@ A self-hosted collection and price tracker for Magic: The Gathering, Yu-Gi-Oh!, 
 - View collection value, profit/loss, data freshness, and price history.
 - Browse a responsive card gallery with card art, set, finish, condition, quantity, and value.
 - Switch the collection between a detailed list (with per-card sparklines and latest price change) and an art-first binder view with pointer tilt and a foil sheen.
+- Grade any card into a slab (PSA, BGS, CGC, SGC, TAG, ACE, or other) with its own label, cert number, and graded value.
 - Search supported card databases and add cards from the web interface.
 - Open any card for a larger image, per-card history, source details, editing, sales, or archival.
 - Watch and manage wishlist targets with current prices, progress, alert controls, and deal indicators.
@@ -61,6 +62,7 @@ Supported modifiers:
 - `2x` sets quantity.
 - `(Foil)` or `(Etched)` sets finish.
 - `[LP]`, `[MP]`, or another condition follows the card name.
+- `{PSA 10}` marks a graded card. `{PSA 10 #12345678 = 120.00}` adds a cert number and graded value; use `GRADED` when the company is unknown.
 - `| 1.50` records the per-card purchase price.
 - `[MTG]`, `[YGO]`, or `[PKM]` selects a game in the unified file.
 
@@ -88,12 +90,15 @@ Select any tracked card to open its detail drawer. From there you can:
 - Review per-card price history and provider metadata.
 - Record a partial or complete sale with fees and shipping.
 - Archive a card without recording a sale or permanently delete it.
+- Open **Got It Graded?** to seal a card in a slab, including one copy out of a stack. **Crack it out** reverses it.
+
+Price providers do not supply graded prices, so you set a slab's value yourself; **See recent sold prices** opens matching sold listings. Until you set one, the slab uses the ungraded market price and is marked **Ungraded price**.
 
 Sales and purchases appear under **Data > Activity**. Realized and unrealized profit remain separate.
 
 ## Import And Backup
 
-The **Data > Import & Backup** view previews CSV rows before importing them. It recognizes common headings such as card name, product line, collector number, quantity, printing, condition, and price paid.
+The **Data > Import & Backup** view previews CSV rows before importing them. It recognizes common headings such as card name, product line, collector number, quantity, printing, condition, price paid, grader, grade, cert number, and graded value.
 
 The backup ZIP contains collection and wishlist files, histories, transactions, caches, and preferences. It does not contain environment variables, webhook URLs, PINs, or other secrets. A daily rotating backup is also written under the mounted `data/backups` directory.
 

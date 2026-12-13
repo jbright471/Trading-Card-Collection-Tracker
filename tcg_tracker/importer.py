@@ -1,6 +1,8 @@
 import csv
 import io
 
+from .grading import make_slab
+
 ALIASES = {
     "game": ("game", "product line", "category", "tcg"),
     "name": ("card line", "card name", "product name", "name", "card"),
@@ -9,6 +11,10 @@ ALIASES = {
     "finish": ("finish", "printing", "foil"),
     "condition": ("condition", "card condition"),
     "buy_price": ("buy price", "purchase price", "price paid", "cost", "cost basis"),
+    "grader": ("grader", "grading company", "graded by"),
+    "grade": ("grade", "card grade"),
+    "cert": ("cert", "cert number", "certification number"),
+    "graded_value": ("graded value", "slab value"),
 }
 
 
@@ -35,7 +41,20 @@ def parse_collection_csv(raw_bytes):
         finish = _normalize_finish(_value(source, headers, "finish"))
         condition = (_value(source, headers, "condition") or "NM").upper()
         buy_price = _number_or_blank(_value(source, headers, "buy_price"))
+        grader, grade = _grader_and_grade(
+            _value(source, headers, "grader"), _value(source, headers, "grade")
+        )
+        slab = {
+            "grader": grader,
+            "grade": grade,
+            "cert": _value(source, headers, "cert"),
+            "graded_value": _number_or_blank(_value(source, headers, "graded_value")),
+        }
         errors = []
+        try:
+            make_slab(**{"value" if key == "graded_value" else key: item for key, item in slab.items()})
+        except ValueError as exc:
+            errors.append(str(exc))
         if not name:
             errors.append("Missing card name")
         if game not in {"MTG", "YGO", "PKM"}:
@@ -49,6 +68,7 @@ def parse_collection_csv(raw_bytes):
                 "finish": finish,
                 "condition": condition,
                 "buy_price": buy_price,
+                **slab,
                 "valid": not errors,
                 "errors": errors,
             }
@@ -62,6 +82,19 @@ def _value(row, headers, key):
         if original:
             return str(row.get(original) or "").strip()
     return ""
+
+
+def _grader_and_grade(grader, grade):
+    """Accept split columns or a combined value such as `PSA 10`. Blank and raw mean ungraded."""
+    grade = " ".join(grade.upper().split())
+    if grade in {"", "RAW", "UNGRADED", "NONE", "N/A"}:
+        return "", ""
+    first, _, rest = grade.partition(" ")
+    if not grader and first.isalpha():
+        grader, grade = first, rest
+    if grade.endswith(".0"):
+        grade = grade[:-2]
+    return grader or "GRADED", grade
 
 
 def _normalize_game(value):
