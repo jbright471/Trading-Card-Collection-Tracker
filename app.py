@@ -511,7 +511,11 @@ def freshness_snapshot(status):
 
 def _slab_from(payload):
     return make_slab(
-        payload.get("grader"), payload.get("grade"), payload.get("cert"), payload.get("graded_value")
+        payload.get("grader"),
+        payload.get("grade"),
+        payload.get("cert"),
+        payload.get("graded_value"),
+        payload.get("game"),
     )
 
 

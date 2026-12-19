@@ -1,10 +1,11 @@
 # Multi TCG Tracker
 
-A self-hosted collection and price tracker for Magic: The Gathering, Yu-Gi-Oh!, and Pokemon cards. It includes a responsive light/dark dashboard, collection management, portfolio analytics, wishlist targets, transactions, imports, and backups.
+A self-hosted collection and price tracker for Magic: The Gathering, Yu-Gi-Oh!, and Pokemon cards, plus raw and graded comic books. It includes a responsive light/dark dashboard, collection management, portfolio analytics, wishlist targets, transactions, imports, and backups.
 
 ## Features
 
 - Track MTG, Yu-Gi-Oh!, and Pokemon cards in one collection.
+- Track raw and graded comic books (CGC, CBCS, PGX) with prices from PriceCharting, including Signature, Qualified, and Restored labels.
 - View collection value, profit/loss, data freshness, and price history.
 - Browse a responsive card gallery with card art, set, finish, condition, quantity, and value.
 - Switch the collection between a detailed list (with per-card sparklines and latest price change) and an art-first binder view with pointer tilt and a foil sheen.
@@ -64,11 +65,30 @@ Supported modifiers:
 - `[LP]`, `[MP]`, or another condition follows the card name.
 - `{PSA 10}` marks a graded card. `{PSA 10 #12345678 = 120.00}` adds a cert number and graded value; use `GRADED` when the company is unknown.
 - `| 1.50` records the per-card purchase price.
-- `[MTG]`, `[YGO]`, or `[PKM]` selects a game in the unified file.
+- `[MTG]`, `[YGO]`, `[PKM]`, or `[CMC]` (comics) selects a game in the unified file.
 
 Condition valuations are estimates based on the provider market price: M 105%, NM 100%, LP 85%, MP 70%, HP 50%, and damaged 30%. The card detail drawer shows both the provider market price and the adjusted estimate.
 
 For compatibility, the web app also reads separate `mtg_cards.txt`, `ygo_cards.txt`, and `pkm_cards.txt` files when `my_cards.txt` does not exist.
+
+## Comic Books
+
+Comics are priced from [PriceCharting](https://www.pricecharting.com), where every printing and variant (newsstand, reprints, facsimiles, foils) has its own page. PriceCharting does not answer the tracker's searches, so on the **Add Card** page choose **Comics**, find the exact issue on PriceCharting, and paste its address. Typing a title instead gives you a link that opens PriceCharting's own search.
+
+A comic line ends with its PriceCharting page after `#`:
+
+```text
+[CMC] Amazing Spider-Man #300 (1988) # amazing-spider-man/amazing-spider-man-300-1988 {CGC 9.8 #1234567} | 1800.00
+[CMC] Amazing Spider-Man [Newsstand] #300 (1988) # amazing-spider-man/amazing-spider-man-newsstand-300-1988
+[CMC] Amazing Spider-Man #300 (1988) # amazing-spider-man/amazing-spider-man-300-1988 {CBCS 9.6 SIGNATURE = 900.00}
+```
+
+- Comic slabs use CGC, CBCS, PGX, or `GRADED`, on the 0.5-10.0 comic scale.
+- Add `SIGNATURE`, `QUALIFIED`, or `RESTORED` after the grade for those label types; no word means a Universal label.
+- Raw comics use PriceCharting's ungraded price.
+- Slabs use the price for their grade. PriceCharting lists only some grades (for example 9.8, 9.6, 9.4, 9.2, 9.0, 8.0); an unlisted grade uses the next lower listed one and is marked **Nearest grade**. Grades below the lowest listed one fall back to the ungraded price.
+- PriceCharting does not split prices by label type, so Signature, Qualified, and Restored slabs get the Universal price, marked **Universal price**, until you enter your own value.
+- The card drawer lists PriceCharting's price for every grade it shows, and CGC cert numbers link to CGC's verification page.
 
 ## Wishlist Format
 
@@ -92,7 +112,7 @@ Select any tracked card to open its detail drawer. From there you can:
 - Archive a card without recording a sale or permanently delete it.
 - Open **Got It Graded?** to seal a card in a slab, including one copy out of a stack. **Crack it out** reverses it.
 
-Pokemon slabs are priced automatically for their exact company and grade from [PriceCharting](https://www.pricecharting.com), when you seal them and on every refresh. Grades below 10 use PriceCharting's all-company price for that grade. Enter your own value to override the lookup; **See recent sold prices** opens matching sold listings. Magic and Yu-Gi-Oh! slabs, and cards or grades PriceCharting does not list, need your own value; until then they use the ungraded market price and are marked **Ungraded price**.
+Pokemon slabs are priced automatically for their exact company and grade from [PriceCharting](https://www.pricecharting.com), when you seal them and on every refresh. Comic slabs are priced from PriceCharting too; see **Comic Books** above. Grades below 10 use PriceCharting's all-company price for that grade. Enter your own value to override the lookup; **See recent sold prices** opens matching sold listings. Magic and Yu-Gi-Oh! slabs, and cards or grades PriceCharting does not list, need your own value; until then they use the ungraded market price and are marked **Ungraded price**.
 
 PriceCharting's terms allow personal use of its prices with a visible link. Do not expose them through a public deployment without its permission.
 
@@ -100,7 +120,7 @@ Sales and purchases appear under **Data > Activity**. Realized and unrealized pr
 
 ## Import And Backup
 
-The **Data > Import & Backup** view previews CSV rows before importing them. It recognizes common headings such as card name, product line, collector number, quantity, printing, condition, price paid, grader, grade, cert number, and graded value.
+The **Data > Import & Backup** view previews CSV rows before importing them. It recognizes common headings such as card name, product line, collector number, quantity, printing, condition, price paid, grader, grade, cert number, and graded value. For comics, use `Comics` as the game and put the PriceCharting page in the name, as in `Amazing Spider-Man #300 (1988) # amazing-spider-man/amazing-spider-man-300-1988`.
 
 The backup ZIP contains collection and wishlist files, histories, transactions, caches, and preferences. It does not contain environment variables, webhook URLs, PINs, or other secrets. A daily rotating backup is also written under the mounted `data/backups` directory.
 

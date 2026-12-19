@@ -23,6 +23,7 @@ GAME_FILES = {
     "MTG": "mtg_cards.txt",
     "YGO": "ygo_cards.txt",
     "PKM": "pkm_cards.txt",
+    "CMC": "comics.txt",
 }
 LEGACY_COLLECTION_FILE = "my_cards.txt"
 LEGACY_RUN_DATA_FILE = "last_run_data.json"
@@ -208,7 +209,16 @@ class TrackerStore:
                     }
                 )
                 if source_changed:
-                    card.update({"price": None, "graded_market": None, "graded_uri": "", "stale": True})
+                    card.update(
+                        {
+                            "price": None,
+                            "grade_prices": None,
+                            "graded_market": None,
+                            "graded_uri": "",
+                            "graded_note": "",
+                            "stale": True,
+                        }
+                    )
                 apply_valuation(card)
                 break
         self.save_state(state if state else self.load_state())
@@ -223,7 +233,11 @@ class TrackerStore:
         row = self._find_collection_row(card_id)
         entry = row["entry"]
         slab = make_slab(
-            payload.get("grader"), payload.get("grade"), payload.get("cert"), payload.get("graded_value")
+            payload.get("grader"),
+            payload.get("grade"),
+            payload.get("cert"),
+            payload.get("graded_value"),
+            entry.game,
         )
         if slab is None and entry.slab is None:
             raise ValueError("Choose a grading company")
@@ -292,7 +306,7 @@ class TrackerStore:
             card = dict(source)
             card.update(entry_fields(parse_collection_line(line, row["game"])))
             if (card["grader"], card["grade"]) != (source.get("grader"), source.get("grade")):
-                card.update({"graded_market": None, "graded_uri": ""})
+                card.update({"graded_market": None, "graded_uri": "", "graded_note": ""})
             state["cards"].append(card)
         self._write_json(self.state_path, state)
         self.save_state(self.load_state())
@@ -1140,6 +1154,7 @@ def cached_item_to_card(cached, entry=None, card_key=""):
         **slab_fields(entry.slab if entry else None),
         "graded_market": data.get("graded_market"),
         "graded_uri": data.get("graded_uri", ""),
+        "graded_note": data.get("graded_note", ""),
         "source": data.get("source", "Legacy cache"),
         "price_as_of": None,
         "image": data.get("image", ""),

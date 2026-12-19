@@ -50,7 +50,7 @@ def parse_collection_line(line, game):
         raise ValueError("line is required")
 
     card_part, buy_price = _split_buy_price(raw_line)
-    slab, card_part = split_slab(card_part)
+    slab, card_part = split_slab(card_part, game)
     quantity, card_part = _split_quantity(card_part)
     condition, card_part = _split_condition(card_part)
     finish, card_part = _split_finish(card_part)

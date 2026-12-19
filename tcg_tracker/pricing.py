@@ -35,6 +35,13 @@ _MTG_PRINTING_VARIANT_RE = re.compile(
     r"\s*\((?:borderless|showcase|extended\s+art)\)",
     flags=re.IGNORECASE,
 )
+PRICECHARTING_COMICS = "https://www.pricecharting.com/game/comic-books-"
+# A comic line ends with its PriceCharting page, `# <series>/<issue>`, since every variant has its own.
+_COMIC_ID_RE = re.compile(r"\s*#\s*([^\s/#?]+/[^\s/#?]+)\s*$")
+_COMIC_URL_RE = re.compile(
+    r"^\s*(?:https?://)?(?:www\.)?pricecharting\.com/(?:[a-z]{2}/)?game/comic-books-([^\s/#?]+)/([^\s/#?]+)",
+    flags=re.IGNORECASE,
+)
 
 
 def search_cards(game, query):
@@ -48,6 +55,8 @@ def search_cards(game, query):
         return search_ygo(query)
     if game == "PKM":
         return search_pokemon(query)
+    if game == "CMC":
+        return search_comics(query)
     raise ValueError(f"Unsupported game: {game}")
 
 
@@ -210,6 +219,8 @@ def fetch_entry(entry, today=None):
         result = fetch_ygo(entry.name)
     elif entry.game == "PKM":
         result = fetch_pokemon(entry.name, entry.finish)
+    elif entry.game == "CMC":
+        result = fetch_comic(entry.name)
     else:
         raise ValueError(f"Unsupported game: {entry.game}")
 
@@ -231,7 +242,10 @@ def fetch_graded_price(card, retries=None):
 
     Returns `graded_market` and `graded_uri`, with None and "" when the card or grade is not
     listed. Connection problems raise, so a refresh keeps the last-known price instead.
+    Comics are handled by `comic_graded_price`.
     """
+    if card.get("game") == "CMC":
+        return comic_graded_price(card, retries=retries)
     missing = {"graded_market": None, "graded_uri": ""}
     number = str(card.get("source_line") or "").partition("#")[2].split(" ")
     number = next((part for part in number if part), "").rsplit("-", 1)[-1]
@@ -283,6 +297,117 @@ def _graded_price_row(grader, grade):
 
 def _slug(value):
     return "-".join(re.sub(r"[^a-z0-9&' -]", "", str(value).lower()).replace("-", " ").split())
+
+
+def comic_id(text):
+    """`<series>/<issue>` from a PriceCharting comic link, or "" when the text is not one."""
+    match = _COMIC_URL_RE.match(str(text or ""))
+    return f"{match[1]}/{match[2]}".lower() if match else ""
+
+
+def search_comics(query):
+    """PriceCharting does not serve its search to the tracker, so comics are added by link."""
+    identity = comic_id(query)
+    if not identity:
+        raise ValueError(
+            "Paste a PriceCharting comic link, such as "
+            f"{PRICECHARTING_COMICS}amazing-spider-man/amazing-spider-man-300-1988"
+        )
+    return [fetch_comic_by_id(identity)]
+
+
+def fetch_comic(name, retries=None):
+    match = _COMIC_ID_RE.search(str(name or ""))
+    if not match:
+        raise ValueError("Comic has no PriceCharting link; add it again from the Add page")
+    return fetch_comic_by_id(match[1], retries=retries)
+
+
+def fetch_comic_by_id(identity, retries=None):
+    series, _, issue = identity.partition("/")
+    uri = f"{PRICECHARTING_COMICS}{series}/{issue}"
+    page = request_text(urllib.parse.quote(uri, safe=":/&'%"), accept="text/html", retries=retries)
+    return comic_page_to_card(page, identity, uri)
+
+
+def comic_page_to_card(page, identity, uri):
+    heading = re.search(
+        r'<h1[^>]*id="product_name"[^>]*>(.*?)<a[^>]*href="[^"]*/console/comic-books-([^"/?#]+)"[^>]*>(.*?)</a>',
+        page,
+        re.DOTALL,
+    )
+    if not heading:
+        if "/search-products" in page or 'id="product_name"' not in page:
+            raise ValueError(f"PriceCharting has no comic at {uri}")
+        raise ValueError("Comic price page could not be read")
+    if heading[2].lower() != identity.partition("/")[0]:
+        raise ValueError(f"PriceCharting has no comic at {uri}")
+    title = " ".join(html.unescape(re.sub(r"<[^>]+>", "", heading[1])).split())
+    series = " ".join(html.unescape(re.sub(r"<[^>]+>", "", heading[3])).split())
+    cover = re.search(r'<div class="cover">.*?<img[^>]*src=["\']([^"\']+)["\']', page, re.DOTALL)
+    prices = comic_grade_prices(page)
+    return {
+        "game": "CMC",
+        "name": title,
+        "set": series,
+        "price": prices.pop("Ungraded", None),
+        "currency": "USD",
+        "source": "PriceCharting",
+        "image": cover[1] if cover and cover[1].startswith("https://") else "",
+        "uri": uri,
+        "card_line": f"{title} # {identity}",
+        "finishes": ["regular"],
+        "grade_prices": prices,
+    }
+
+
+def comic_grade_prices(page):
+    """The Full Price Guide table: {"Ungraded": 377.02, "9.8": 3401.39, "10.0": ...}."""
+    start = page.find('id="full-prices"')
+    table = page[start : page.find("</table>", start)] if start >= 0 else ""
+    prices = {}
+    for label, amount in re.findall(
+        r"<td>\s*([^<]+?)\s*</td>\s*<td[^>]*>\s*\$([\d,]+(?:\.\d+)?)\s*</td>", table
+    ):
+        try:
+            label = f"{float(label):.1f}"
+        except ValueError:
+            pass
+        prices[label] = float(amount.replace(",", ""))
+    return prices
+
+
+def comic_graded_price(card, retries=None):
+    """Price a comic slab from PriceCharting's grade ladder.
+
+    PriceCharting lists only some grades, so an unlisted one uses the next lower listed grade.
+    Its prices are not split by label type, so a Signature, Qualified, or Restored slab gets the
+    Universal price with a note saying so. Grades below the lowest listed one are not priced.
+    """
+    prices = card.get("grade_prices")
+    uri = card.get("uri") or ""
+    if not prices:
+        fetched = fetch_comic(parse_collection_line(card.get("source_line") or "", "CMC").name, retries)
+        prices, uri = fetched["grade_prices"], fetched["uri"]
+    missing = {"graded_market": None, "graded_uri": "", "graded_note": ""}
+    number, _, kind = str(card.get("grade") or "").partition(" ")
+    try:
+        wanted = float(number)
+    except ValueError:
+        return missing
+    listed = sorted(
+        (float(grade), grade) for grade in prices if grade.replace(".", "", 1).isdigit()
+    )
+    lower = [grade for value, grade in listed if value <= wanted]
+    if not lower:
+        return missing
+    used = lower[-1]
+    notes = []
+    if float(used) != wanted:
+        notes.append(f"Nearest listed grade: {used}")
+    if kind:
+        notes.append(f"Universal-label price; enter your own value for a {kind.title()} label")
+    return {"graded_market": prices[used], "graded_uri": uri, "graded_note": " · ".join(notes)}
 
 
 def search_mtg(query):

@@ -52,12 +52,15 @@ def parse_collection_csv(raw_bytes):
         }
         errors = []
         try:
-            make_slab(**{"value" if key == "graded_value" else key: item for key, item in slab.items()})
+            make_slab(
+                **{"value" if key == "graded_value" else key: item for key, item in slab.items()},
+                game=game,
+            )
         except ValueError as exc:
             errors.append(str(exc))
         if not name:
             errors.append("Missing card name")
-        if game not in {"MTG", "YGO", "PKM"}:
+        if game not in {"MTG", "YGO", "PKM", "CMC"}:
             errors.append("Unknown game")
         rows.append(
             {
@@ -105,6 +108,8 @@ def _normalize_game(value):
         return "YGO"
     if normalized in {"POKEMON", "POKEMON TCG"}:
         return "PKM"
+    if normalized in {"COMIC", "COMICS", "COMIC BOOK", "COMIC BOOKS"}:
+        return "CMC"
     return normalized
 
 

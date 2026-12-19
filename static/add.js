@@ -1,5 +1,11 @@
 let selectedCard = null;
 let debounceTimer = null;
+let slabFieldsGame = "";
+
+const SEARCH_PLACEHOLDERS = {
+  CMC: "Paste a PriceCharting comic link",
+};
+const COMIC_LINK = /^\s*(https?:\/\/)?(www\.)?pricecharting\.com\/([a-z]{2}\/)?game\/comic-books-[^\s/]+\/[^\s/]+/i;
 
 window.addEventListener("DOMContentLoaded", () => {
   const searchInput = document.getElementById("searchInput");
@@ -12,7 +18,8 @@ window.addEventListener("DOMContentLoaded", () => {
     debounceTimer = setTimeout(runSearch, 300);
   });
   searchGame.addEventListener("change", () => {
-    if (searchInput.value.trim()) runSearch();
+    searchInput.placeholder = SEARCH_PLACEHOLDERS[searchGame.value] || "Search by card name, set, or ID";
+    if (searchInput.value.trim() || searchGame.value === "CMC") runSearch();
   });
   form.addEventListener("submit", addSelectedCard);
   resetSlabFields();
@@ -32,6 +39,10 @@ async function runSearch() {
   const results = document.getElementById("searchResults");
   const query = input.value.trim();
 
+  if (game === "CMC" && !COMIC_LINK.test(query)) {
+    results.innerHTML = comicHelp(query);
+    return;
+  }
   if (!query) {
     results.innerHTML = emptyState("Search for a card", "Choose a game, search, then add it.");
     return;
@@ -60,7 +71,7 @@ function renderResults(cards) {
     row.className = "result-item";
     row.dataset.index = index;
     row.innerHTML = `
-      ${card.image ? `<img src="${window.tcgEscapeAttr(card.image)}" alt="">` : '<span class="image-placeholder">Card</span>'}
+      ${card.image ? `<img src="${window.tcgEscapeAttr(card.image)}" alt="">` : `<span class="image-placeholder">${card.game === "CMC" ? "Comic" : "Card"}</span>`}
       <span>
         <h3>${escapeHtml(card.name)}</h3>
         <p>${escapeHtml(card.set || "Set unknown")}</p>
@@ -91,6 +102,7 @@ function selectCard(card, row) {
       <p class="muted">${escapeHtml(card.source || "Market source")}${card.price_finish ? ` · ${escapeHtml(card.price_finish)}` : ""}</p>
     </div>
   `;
+  document.querySelector(".finish-field").hidden = card.game === "CMC";
   const availableFinishes = new Set(card.finishes || ["regular"]);
   document.querySelectorAll('input[name="finish"]').forEach(input => {
     input.disabled = !availableFinishes.has(input.value);
@@ -98,17 +110,29 @@ function selectCard(card, row) {
   });
   const preferred = document.querySelector('input[name="finish"]:not(:disabled)');
   if (!document.querySelector('input[name="finish"]:checked:not(:disabled)') && preferred) preferred.checked = true;
+  if (slabFieldsGame !== card.game) resetSlabFields(card.game, document.getElementById("slabPanel").open);
   showSlabPreview(window.tcgSlab.current(document.getElementById("slabFields")));
   document.getElementById("addForm").hidden = false;
   document.getElementById("addLayout").classList.add("show-detail");
 }
 
-function resetSlabFields() {
+function resetSlabFields(game = selectedCard?.game || "", open = false) {
   const fields = document.getElementById("slabFields");
-  fields.innerHTML = window.tcgSlab.fieldsHtml();
-  window.tcgSlab.bind(fields, null, showSlabPreview);
-  document.getElementById("slabPanel").open = false;
+  slabFieldsGame = game;
+  fields.innerHTML = window.tcgSlab.fieldsHtml({ game });
+  window.tcgSlab.bind(fields, { game }, showSlabPreview);
+  document.getElementById("slabPanel").open = open;
   showSlabPreview(null);
+}
+
+// PriceCharting does not answer the tracker's searches, so comics are found there and pasted in.
+function comicHelp(query) {
+  const search = `https://www.pricecharting.com/search-products?${new URLSearchParams({ type: "prices", q: query || "comic" })}`;
+  return `<div class="empty-state compact">
+    <h3>Paste the comic's PriceCharting link</h3>
+    <p>Each printing and variant has its own page and price. Find the exact issue on PriceCharting, copy its address, and paste it above.</p>
+    ${query ? `<p><a class="text-link" href="${window.tcgEscapeAttr(search)}" target="_blank" rel="noopener">Find &ldquo;${escapeHtml(query)}&rdquo; on PriceCharting</a></p>` : ""}
+  </div>`;
 }
 
 function showSlabPreview(slab) {

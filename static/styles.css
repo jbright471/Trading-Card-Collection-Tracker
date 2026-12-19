@@ -26,6 +26,7 @@
   --mtg: #d97706;
   --ygo: #7c3aed;
   --pkm: #dc2626;
+  --cmc: #d97706;
   --radius: 8px;
   --shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
   color-scheme: light;
@@ -59,6 +60,7 @@
   --mtg: #f59e0b;
   --ygo: #a78bfa;
   --pkm: #f43f5e;
+  --cmc: #f59e0b;
   --shadow: 0 14px 34px rgba(0, 0, 0, 0.32);
   color-scheme: dark;
 }
@@ -661,6 +663,10 @@ h2 {
 
 .badge-PKM {
   background: var(--pkm);
+}
+
+.badge-CMC {
+  background: var(--cmc);
 }
 
 .card-values {
@@ -1799,9 +1805,33 @@ dialog::backdrop {
 .slab[data-grader="BGS"][data-grade="9.5"] .slab-label,
 .slab[data-grader="BGS"][data-grade="10"] .slab-label,
 .slab[data-grader][data-grade="10 PRISTINE"] .slab-label { --slab-bg: linear-gradient(120deg, #d9b24c, #f8e7a8 50%, #c99a2e); --slab-ink: #2f2204; --slab-edge: #a87a16; }
+.slab[data-comic] .slab-label { --slab-bg: #eaf2ff; --slab-ink: #0b2d63; --slab-edge: #1d5fc4; }
+.slab[data-comic][data-label-type="SIGNATURE"] .slab-label { --slab-bg: #fff4c2; --slab-ink: #3d2f00; --slab-edge: #d8a800; }
+.slab[data-comic][data-label-type="QUALIFIED"] .slab-label { --slab-bg: #e3f6e5; --slab-ink: #0f3d1b; --slab-edge: #2f9a4a; }
+.slab[data-comic][data-label-type="RESTORED"] .slab-label { --slab-bg: #f1e6fb; --slab-ink: #3a1360; --slab-edge: #7e3fc0; }
 .slab[data-grader="BGS"][data-grade="10 BLACK"] .slab-label { --slab-bg: linear-gradient(120deg, #0b0b0d, #33343a 50%, #0b0b0d); --slab-ink: #f0d58a; --slab-edge: #d9b24c; }
 
 .slab-fields { margin-top: 18px; }
+
+.grade-ladder ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.grade-ladder li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.grade-ladder li span { color: var(--muted); font-size: 12px; font-weight: 700; }
+.grade-ladder li strong { font-size: 14px; }
+.grade-ladder li.current { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .add-form .slab-fields label { text-transform: none; }
 .drawer-card-heading .slab-summary { color: var(--text); font-weight: 800; }
 .selected-art { overflow: hidden; }

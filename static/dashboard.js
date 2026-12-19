@@ -261,7 +261,8 @@ async function openCard(cardId) {
 
 function renderCardDetail(card) {
   const content = document.getElementById("cardDialogContent");
-  const slab = card.grader ? { grader: card.grader, grade: card.grade, label: card.grade_label } : null;
+  const comic = window.tcgSlab.isComic(card.game);
+  const slab = card.grader ? { grader: card.grader, grade: card.grade, label: card.grade_label, comic } : null;
   const ownValue = card.graded_basis === "own";
   const marketValue = card.graded_basis === "market";
   const source = ownValue ? "Your graded value"
@@ -286,7 +287,7 @@ function renderCardDetail(card) {
     <section class="detail-metrics">
       <div><span>${slab ? "Ungraded market / card" : "Market / card"}</span><strong>${window.tcgMoney(card.price, card.market_currency || card.currency)}</strong></div>
       ${slab
-        ? `<div><span>Graded value / card</span><strong>${card.graded_basis ? window.tcgMoney(card.unit_value) : "Not found"}</strong><small>${card.graded_basis ? gradePremium(card) : "Using the ungraded price for now"}</small></div>`
+        ? `<div><span>Graded value / ${comic ? "comic" : "card"}</span><strong>${card.graded_basis ? window.tcgMoney(card.unit_value) : "Not found"}</strong><small>${card.graded_basis ? [marketValue ? card.graded_note : "", gradePremium(card)].filter(Boolean).map(window.tcgEscape).join(" · ") : "Using the ungraded price for now"}</small></div>`
         : `<div><span>Condition estimate</span><strong>${window.tcgMoney(card.unit_value, card.currency)}</strong><small>${Math.round(Number(card.condition_multiplier || 1) * 100)}% of market</small></div>`}
       <div><span>Cost basis</span><strong>${card.buy_price == null ? "N/A" : window.tcgMoney(Number(card.buy_price) * Number(card.quantity || 1), card.currency)}</strong></div>
       <div><span>Unrealized P/L</span><strong class="${card.profit_loss == null ? "" : card.profit_loss >= 0 ? "positive" : "negative"}">${window.tcgMoney(card.profit_loss, card.currency)}</strong></div>
@@ -295,6 +296,7 @@ function renderCardDetail(card) {
       <div class="section-heading"><h3>Price History</h3><span>${card.history.length} ${card.history.length === 1 ? "point" : "points"}</span></div>
       <div class="mini-chart"><canvas id="cardHistoryCanvas"></canvas></div>
     </section>
+    ${comic ? gradeLadderHtml(card) : ""}
     <details class="sale-panel" id="slabPanel" ${slab && !card.graded_basis ? "open" : ""}>
       <summary>${slab ? "Slab Details" : "Got It Graded?"}</summary>
       <form class="form-stack" id="slabForm">
@@ -309,12 +311,12 @@ function renderCardDetail(card) {
     </details>
     <form class="form-stack detail-edit-form" id="editCardForm">
       <div class="section-heading"><h3>Collection Details</h3>${slab ? "" : "<span>Condition values are estimates</span>"}</div>
-      <label class="field-label">Card name or ID<input class="input" id="editCardName" value="${window.tcgEscapeAttr(card.editable_name || card.name)}" required></label>
+      <label class="field-label">${comic ? "Comic name and PriceCharting ID" : "Card name or ID"}<input class="input" id="editCardName" value="${window.tcgEscapeAttr(card.editable_name || card.name)}" required></label>
       <div class="form-grid">
         <label class="field-label">Quantity<input class="input" id="editQuantity" type="number" min="1" value="${Number(card.quantity || 1)}" required></label>
         <label class="field-label">Purchase price / card<input class="input" id="editBuyPrice" type="number" min="0" step="0.01" value="${card.buy_price == null ? "" : Number(card.buy_price).toFixed(2)}"></label>
         ${slab ? `<input type="hidden" id="editCondition" value="${window.tcgEscapeAttr(card.condition || "NM")}">` : `<label class="field-label">Condition<select class="input" id="editCondition">${conditionOptions(card.condition)}</select></label>`}
-        <label class="field-label">Finish<select class="input" id="editFinish">${finishOptions(card.finish)}</select></label>
+        ${comic ? `<input type="hidden" id="editFinish" value="regular">` : `<label class="field-label">Finish<select class="input" id="editFinish">${finishOptions(card.finish)}</select></label>`}
       </div>
       <button class="button" type="submit">Save Changes</button>
     </form>
@@ -342,6 +344,19 @@ function renderCardDetail(card) {
   document.getElementById("saleForm").addEventListener("submit", event => sellCard(event, card.card_id));
   document.getElementById("archiveCardButton").addEventListener("click", () => archiveCard(card.card_id));
   document.getElementById("deleteCardButton").addEventListener("click", () => deleteCard(card.card_id));
+}
+
+// PriceCharting's price for each grade it lists, so a comic's grade can be weighed before sealing.
+function gradeLadderHtml(card) {
+  const rows = Object.entries(card.grade_prices || {}).sort((a, b) => Number(b[0]) - Number(a[0]));
+  if (!rows.length) return "";
+  const own = window.tcgSlab.number(card.grade);
+  const cells = rows.map(([grade, price]) => `<li class="${grade === own ? "current" : ""}"><span>${window.tcgEscape(grade)}</span><strong>${window.tcgMoney(price)}</strong></li>`).join("");
+  return `
+    <section class="grade-ladder">
+      <div class="section-heading"><h3>Price by Grade</h3><span><a href="${window.tcgEscapeAttr(card.uri)}" target="_blank" rel="noopener">PriceCharting</a> · not split by label type</span></div>
+      <ul>${cells}</ul>
+    </section>`;
 }
 
 function gradePremium(card) {

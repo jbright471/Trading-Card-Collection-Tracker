@@ -19,9 +19,9 @@ def dedupe_lines(lines):
 
 
 def detect_game(line, default='MTG'):
-    """Strip optional [MTG]/[YGO]/[PKM] prefix; return (game, remainder)."""
+    """Strip optional [MTG]/[YGO]/[PKM]/[CMC] prefix; return (game, remainder)."""
     upper = line.upper()
-    for tag in ('MTG', 'YGO', 'PKM'):
+    for tag in ('MTG', 'YGO', 'PKM', 'CMC'):
         if upper.startswith(f'[{tag}]'):
             return tag, line[5:].strip()
     return default, line

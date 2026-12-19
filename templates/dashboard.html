@@ -181,7 +181,7 @@
           <button type="button" data-view="binder" aria-pressed="false">Binder</button>
         </div>
         <input id="collectionSearch" class="input" type="search" placeholder="Search collection  ( / )" aria-label="Search collection">
-        <select id="gameFilter" class="input" aria-label="Filter by game"><option value="all">All games</option><option value="MTG">MTG</option><option value="YGO">YGO</option><option value="PKM">Pokemon</option><option value="graded">Graded slabs</option></select>
+        <select id="gameFilter" class="input" aria-label="Filter by game"><option value="all">All games</option><option value="MTG">MTG</option><option value="YGO">YGO</option><option value="PKM">Pokemon</option><option value="CMC">Comics</option><option value="graded">Graded slabs</option></select>
         <select id="sortCards" class="input" aria-label="Sort cards"><option value="value">Value</option><option value="name">Name</option><option value="game">Game</option><option value="profit">Profit</option><option value="change">Biggest move</option><option value="unpriced">Unpriced first</option></select>
       </div>
     </div>
@@ -190,10 +190,10 @@
       {% for card in cards %}
       {% set trend = trends.get(card.card_id) %}
       <button class="card-row card-open" type="button" data-card-id="{{ card.card_id }}" data-name="{{ card.name|lower }}{% if card.grader %} {{ card.grader|lower }} {{ card.grade|lower }} {{ card.cert|lower }}{% endif %}" data-game="{{ card.game }}" data-graded="{{ 'yes' if card.grader else 'no' }}" data-finish="{{ card.finish or 'regular' }}" data-currency="{{ (card.currency or 'USD')|upper }}" data-value="{{ card.value or 0 }}" data-profit="{{ card.profit_loss or 0 }}" data-change="{{ trend.pct if trend else 0 }}" data-priced="{{ 'yes' if card.value is not none else 'no' }}">
-        <span class="card-image-link{% if card.grader %} slab{% endif %}"{% if card.grader %} data-grader="{{ card.grader }}" data-grade="{{ card.grade }}"{% endif %}>{% if card.grader %}<span class="slab-label"><span class="slab-copy"><b>{{ card.grader }}</b><small>{{ card.grade_label }}</small></span><strong>{{ card.grade.split()[0] }}</strong></span>{% endif %}{% if card.image %}<img src="{{ card.image }}" alt="{{ card.name }}" loading="lazy">{% else %}<span class="image-placeholder">{{ card.game }}</span>{% endif %}</span>
+        <span class="card-image-link{% if card.grader %} slab{% endif %}"{% if card.grader %} data-grader="{{ card.grader }}" data-grade="{{ card.grade }}"{% if card.game == "CMC" %} data-comic="yes" data-label-type="{{ card.label_type or 'UNIVERSAL' }}"{% endif %}{% endif %}>{% if card.grader %}<span class="slab-label"><span class="slab-copy"><b>{{ card.grader }}</b><small>{{ card.grade_label }}</small></span><strong>{{ card.grade.split()[0] }}</strong></span>{% endif %}{% if card.image %}<img src="{{ card.image }}" alt="{{ card.name }}" loading="lazy">{% else %}<span class="image-placeholder">{{ card.game }}</span>{% endif %}</span>
         <span class="card-copy">
-          <span class="card-title-line"><strong>{{ card.name }}</strong><span class="badge badge-{{ card.game }}">{{ card.game }}</span>{% if card.stale %}<span class="muted-pill">Stale</span>{% endif %}{% if card.grader and not card.graded_basis %}<span class="muted-pill" title="No graded price found yet, so this is the ungraded market price">Ungraded price</span>{% endif %}</span>
-          <span class="card-meta">{{ card.set or "Set unknown" }} · {{ card.finish|title }} · {% if card.grader %}{{ "Graded" if card.grader == "GRADED" else card.grader }} {{ card.grade.split()[0] }}{% else %}{{ card.condition }}{% endif %} · x{{ card.quantity or 1 }}</span>
+          <span class="card-title-line"><strong>{{ card.name }}</strong><span class="badge badge-{{ card.game }}">{{ card.game }}</span>{% if card.stale %}<span class="muted-pill">Stale</span>{% endif %}{% if card.grader and not card.graded_basis %}<span class="muted-pill" title="No graded price found yet, so this is the ungraded market price">Ungraded price</span>{% endif %}{% if card.graded_basis == 'market' and card.graded_note %}<span class="muted-pill" title="{{ card.graded_note }}">{{ 'Nearest grade' if card.graded_note.startswith('Nearest') else 'Universal price' }}</span>{% endif %}</span>
+          <span class="card-meta">{{ card.set or "Set unknown" }}{% if card.game != "CMC" %} · {{ card.finish|title }}{% endif %} · {% if card.grader %}{{ "Graded" if card.grader == "GRADED" else card.grader }} {{ card.grade.split()[0] }}{% if card.label_type %} {{ card.label_type|title }}{% endif %}{% else %}{{ card.condition }}{% endif %} · x{{ card.quantity or 1 }}</span>
           <span class="card-values">
             <strong>{{ card.value|money(card.currency) }}</strong>
             {% if trend and trend.delta %}<span class="change-chip {{ 'positive' if trend.delta > 0 else 'negative' }}" title="Per card, since the previous recorded price">{{ '▲' if trend.delta > 0 else '▼' }} {{ "%.1f"|format(trend.pct|abs) }}%</span>{% endif %}
@@ -223,7 +223,7 @@
     <button class="icon-button dialog-close" type="button" data-close-dialog aria-label="Close wishlist editor" title="Close">&times;</button>
     <div><p class="eyebrow">Price target</p><h2 id="wishlistDialogTitle">Add Wishlist Target</h2></div>
     <input type="hidden" id="wishlistId">
-    <label class="field-label">Game<select class="input" id="wishlistGame"><option value="MTG">Magic: The Gathering</option><option value="YGO">Yu-Gi-Oh!</option><option value="PKM">Pokemon</option></select></label>
+    <label class="field-label">Game<select class="input" id="wishlistGame"><option value="MTG">Magic: The Gathering</option><option value="YGO">Yu-Gi-Oh!</option><option value="PKM">Pokemon</option><option value="CMC">Comics</option></select></label>
     <label class="field-label">Card name or ID<input class="input" id="wishlistCardLine" required></label>
     <div class="form-grid">
       <label class="field-label">Target direction<select class="input" id="wishlistOperator"><option value="<">Below</option><option value="<=">At or below</option><option value=">">Above</option><option value=">=">At or above</option></select></label>
