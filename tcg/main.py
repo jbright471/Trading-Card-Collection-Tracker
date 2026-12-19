@@ -81,6 +81,9 @@ def unit_prices(items):
 
 
 def _run_locked(store, started_at):
+    # The web app only backs up when it starts, so take the day's backup here,
+    # before this refresh rewrites the collection and history files.
+    store.ensure_daily_backup()
     collection_count = len(store.read_entries())
     wishlist_count = store.count_wishlist_items()
     refresh_total = collection_count + wishlist_count

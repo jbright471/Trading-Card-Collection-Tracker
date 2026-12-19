@@ -40,6 +40,8 @@ class RefreshManager:
 
     def _run(self):
         try:
+            # Take the day's backup before this refresh rewrites any data files.
+            self.store.ensure_daily_backup()
             entries = self.store.read_entries()
             wishlist = self.store.read_wishlist(limit=0)
             collection_total = len(entries)
